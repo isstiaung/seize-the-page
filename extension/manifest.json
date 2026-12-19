@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "Tallshot — Full Page Screenshot",
+  "short_name": "Tallshot",
+  "version": "0.1.0",
+  "description": "Capture an entire web page as one image. No account, no ads, nothing leaves your browser.",
+  "minimum_chrome_version": "121",
+  "permissions": ["activeTab", "scripting"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Capture full page (Alt+Shift+P)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+Shift+P" },
+      "description": "Capture the full page"
+    }
+  }
+}

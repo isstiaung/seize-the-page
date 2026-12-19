@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Screenshot</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="capture.css">
+  <script type="module" src="capture.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="meta">
+      <h1 id="title">Loading capture…</h1>
+      <p id="subtitle"></p>
+    </div>
+    <div class="actions" id="actions" hidden>
+      <button class="primary" data-action="png">Download PNG</button>
+      <button data-action="jpg">JPG</button>
+      <button data-action="pdf">PDF</button>
+      <button data-action="copy">Copy</button>
+      <span class="sep" aria-hidden="true"></span>
+      <button data-action="zoom" id="zoom" aria-pressed="false">Actual size</button>
+      <button data-action="delete" class="quiet">Delete</button>
+    </div>
+  </header>
+
+  <p id="notice" class="notice" hidden></p>
+  <main id="stage" class="stage fit"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
