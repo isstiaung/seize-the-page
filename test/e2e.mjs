@@ -1,0 +1,235 @@
+// End-to-end test: loads a copy of the extension into Chromium, captures test
+// pages, and checks the stitched images pixel by pixel.
+//   cd test && npm install && npx playwright install chromium && npm test
+// Set CHROME_PATH to use a different Chromium build.
+import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'tallshot-e2e-'));
+const OUT = process.env.OUT_DIR || path.join(TMP, 'out');
+fs.mkdirSync(OUT, { recursive: true });
+
+// A copy of the extension with host access and a hook to start a capture
+// directly, since a test can't click the toolbar button.
+const EXT = path.join(TMP, 'ext');
+fs.cpSync(path.join(HERE, '..', 'extension'), EXT, { recursive: true });
+const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
+manifest.host_permissions = ['<all_urls>'];
+fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(manifest));
+fs.appendFileSync(path.join(EXT, 'background.js'), `
+import { getCapture as __get } from './db.js';
+self.__test = async (url) => {
+  const [tab] = await chrome.tabs.query({ url });
+  const rec = await __get((await captureTab(tab)).id);
+  const parts = [];
+  for (const b of rec.parts) {
+    const buf = new Uint8Array(await b.arrayBuffer());
+    let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    parts.push(btoa(s));
+  }
+  return { id: rec.id, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, links: rec.links, parts };
+};
+`);
+
+const bandColor = (i) => [ (i * 53) % 200 + 30, (i * 97) % 200 + 30, (i * 151) % 200 + 30 ];
+const rgb = (c) => `rgb(${c.join(',')})`;
+
+const windowPage = `<!doctype html><html><head><style>
+body{margin:0;font:20px sans-serif} .b{height:200px} header{position:fixed;top:0;left:0;right:0;height:50px;background:#ff0000;z-index:9}
+nav{position:sticky;top:0;height:40px;background:#8000ff}
+</style></head><body><header></header><a href="https://example.com/linked" style="position:absolute;left:10px;top:2500px;width:100px;height:20px"></a>
+${Array.from({length:3},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}
+<nav></nav>
+${Array.from({length:37},(_,i)=>`<div class=b style="background:${rgb(bandColor(i+3))}"></div>`).join('')}
+</body></html>`;
+
+const innerPage = `<!doctype html><html><head><style>
+html,body{margin:0;height:100%;overflow:hidden} .top{height:60px;background:#ff0000}
+.s{height:calc(100% - 60px);overflow:auto} .b{height:150px}
+</style></head><body><div class=top></div><div class=s>
+${Array.from({length:30},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}
+</div></body></html>`;
+
+const longPage = `<!doctype html><html><head><style>body{margin:0}.b{height:200px}</style></head><body>
+${Array.from({length:150},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}</body></html>`;
+
+const ctx = await chromium.launchPersistentContext(path.join(TMP, 'profile'), {
+  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chromium' }),
+  headless: true,
+  viewport: null,
+  args: ['--force-device-scale-factor=2', '--window-size=1200,900', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+});
+await ctx.route('http://tallshot.test/**', (route) => {
+  const u = new URL(route.request().url());
+  route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : windowPage });
+});
+let [sw] = ctx.serviceWorkers();
+if (!sw) sw = await ctx.waitForEvent('serviceworker');
+
+let failures = 0;
+const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failures++; };
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
+
+async function run(urlPath) {
+  const page = await ctx.newPage();
+  const url = 'http://tallshot.test' + urlPath;
+  await page.goto(url);
+  await page.evaluate(() => window.scrollTo(0, 333));
+  await page.bringToFront();
+  const t0 = Date.now();
+  const res = await sw.evaluate((u) => self.__test(u), url);
+  console.log(`${urlPath}: ${res.width}x${res.height} scale=${res.scale} parts=${res.parts.length} in ${Date.now() - t0}ms`);
+  const imgs = res.parts.map((b, i) => {
+    const buf = Buffer.from(b, 'base64');
+    fs.writeFileSync(`${OUT}/${urlPath.slice(1) || 'window'}-${i}.png`, buf);
+    return PNG.sync.read(buf);
+  });
+  const px = (x, y) => { // y in device px over all parts
+    for (const im of imgs) { if (y < im.height) { const o = (y * im.width + x) * 4; return [im.data[o], im.data[o+1], im.data[o+2]]; } y -= im.height; }
+  };
+  const scrollY = await page.evaluate(() => window.scrollY);
+  return { res, px, page, scrollY };
+}
+
+{ // window-scrolling page
+  const { res, px, page, scrollY } = await run('/');
+  const s = res.scale;
+  check(s === 2, 'scale is devicePixelRatio');
+  const iw = await page.evaluate(() => innerWidth);
+  check(res.width === iw * s, `width matches viewport without scrollbar (${res.width / s} css px)`);
+  check(res.height === 8040 * s, `height matches page (got ${res.height / s} css px)`);
+  check(scrollY === 333, 'scroll position restored');
+  check(near(px(100, 20 * s), [255, 0, 0]), 'fixed header in first frame');
+  // every band in its place, header not repeated
+  let bandsOk = true, redRepeats = 0, purple = 0;
+  for (let i = 0; i < 40; i++) {
+    const top = i * 200 + (i >= 3 ? 40 : 0);
+    const c = px(600, Math.round((top + 100) * s));
+    if (!near(c, bandColor(i))) { bandsOk = false; console.log('  band', i, c, bandColor(i)); }
+  }
+  for (let y = 60 * s; y < res.height; y += 10) {
+    const c = px(600, y);
+    if (near(c, [255, 0, 0])) redRepeats++;
+    if (near(c, [128, 0, 255])) purple++;
+  }
+  check(bandsOk, 'all 40 bands at the correct positions');
+  check(redRepeats === 0, `fixed header does not repeat (${redRepeats} rows)`);
+  check(Math.abs(purple * 10 - 40 * s) <= 10, `sticky nav appears once (${purple * 10 / s} css px)`);
+  const headerBack = await page.evaluate(() => getComputedStyle(document.querySelector('header')).opacity);
+  check(headerBack === '1', 'fixed header restored after capture');
+}
+
+{ // inner-scroller page
+  const { res, px } = await run('/inner');
+  const s = res.scale;
+  check(res.height === 4500 * s, `inner scroller full height (got ${res.height / s} css px)`);
+  let ok = true;
+  for (let i = 0; i < 30; i++) {
+    const c = px(600, Math.round((i * 150 + 75) * s));
+    if (!near(c, bandColor(i))) { ok = false; console.log('  band', i, c, bandColor(i)); }
+  }
+  check(ok, 'all 30 inner bands at the correct positions');
+}
+
+{ // very tall page splits into several images
+  const { res, px } = await run('/long');
+  const s = res.scale;
+  check(res.parts.length > 1, `split into ${res.parts.length} parts`);
+  check(res.height === 30000 * s, `long page full height (got ${res.height / s} css px)`);
+  let ok = true;
+  for (let i = 0; i < 150; i++) for (const off of [2, 100, 198]) {
+    const c = px(300, Math.round((i * 200 + off) * s));
+    if (!near(c, bandColor(i))) { ok = false; console.log('  band', i, off, c, bandColor(i)); }
+  }
+  check(ok, 'all 150 bands correct, including across part boundaries');
+}
+
+{ // result page renders
+  const page = await ctx.newPage();
+  const extId = new URL(sw.url()).host;
+  const id = (await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://tallshot.test/' }); return null; }), null);
+  await page.goto(`chrome-extension://${extId}/capture.html?error=${encodeURIComponent('Test error')}`);
+  check((await page.textContent('#notice')) === 'Test error', 'error page shows message');
+}
+
+{ // result page with a real capture + downloads in each format and paper size
+  for (const pg of ctx.pages()) await pg.close();
+  const p = await ctx.newPage();
+  await p.goto('http://tallshot.test/');
+  await p.bringToFront();
+  const res = await sw.evaluate((u) => self.__test(u), 'http://tallshot.test/');
+  const l = res.links.find((x) => x.href === 'https://example.com/linked');
+  check(l && Math.abs(l.y - 2500) < 1 && Math.abs(l.x - 10) < 1, `link recorded at its page position (${JSON.stringify(l)})`);
+  const extId = new URL(sw.url()).host;
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await page.goto(`chrome-extension://${extId}/capture.html?id=${res.id}`);
+  await page.waitForSelector('#stage img');
+  await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth));
+  await page.screenshot({ path: `${OUT}/result-page.png` });
+  const grab = async (action, label) => {
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click(`button[data-action=${action}]`)]);
+    const file = `${OUT}/${label}-${dl.suggestedFilename()}`;
+    await dl.saveAs(file);
+    return file;
+  };
+  const png = await grab('download', 'dl');
+  check(/^screencapture-tallshot-test-\d{4}-\d\d-\d\d-\d\d_\d\d_\d\d\.png$/.test(png.split('/').pop().slice(3)), `default file name: ${png.split('/').pop().slice(3)}`);
+  check(fs.readFileSync(png).subarray(1, 4).toString() === 'PNG', 'primary download is PNG');
+  const jpg = await grab('alt', 'alt');
+  check(fs.readFileSync(jpg)[0] === 0xff && jpg.endsWith('.jpg'), 'alt download is JPG');
+  for (const paper of ['letter', 'a4-landscape', 'full']) {
+    await sw.evaluate((v) => chrome.storage.sync.set(v), { paper, pdfStamp: true, pdfLinks: true });
+    await page.reload();
+    await page.waitForSelector('#stage img');
+    const pdf = await grab('pdf', paper);
+    fs.copyFileSync(pdf, `${OUT}/paper-${paper}.pdf`);
+    const bytes = fs.readFileSync(pdf).toString('latin1');
+    check(bytes.startsWith('%PDF-') && bytes.includes('/URI (https://example.com/linked)'), `${paper} PDF written, with the clickable link`);
+  }
+  // copy: multi-part capture copies as one image scaled under 25 MP
+  const p2 = await ctx.newPage();
+  await p2.goto('http://tallshot.test/long');
+  await p2.bringToFront();
+  const long = await sw.evaluate((u) => self.__test(u), 'http://tallshot.test/long');
+  const cp = await ctx.newPage();
+  await cp.goto(`chrome-extension://${extId}/capture.html?id=${long.id}`);
+  await cp.bringToFront();
+  await cp.waitForSelector('#stage img');
+  const copied = await cp.evaluate(async () => {
+    const { getCapture } = await import('./db.js');
+    const { exportClipboard } = await import('./export.js');
+    const rec = await getCapture(new URLSearchParams(location.search).get('id'));
+    const r = await exportClipboard(rec, true);
+    const b = await createImageBitmap(r.blob);
+    return { w: b.width, h: b.height, scaled: r.scaled, partial: r.partial };
+  });
+  check(copied.w * copied.h <= 25_000_000 && !copied.partial && copied.scaled, `copy joins parts and fits 25 MP (${copied.w}x${copied.h})`);
+  // library + options pages
+  const lib = await ctx.newPage();
+  await lib.setViewportSize({ width: 1300, height: 900 });
+  await lib.goto(`chrome-extension://${extId}/files.html`);
+  await lib.waitForSelector('.card');
+  const cards = await lib.locator('.card').count();
+  check(cards >= 3, `library lists captures (${cards})`);
+  await lib.screenshot({ path: `${OUT}/library.png` });
+  const opt = await ctx.newPage();
+  await opt.setViewportSize({ width: 1000, height: 1100 });
+  await opt.goto(`chrome-extension://${extId}/options.html`);
+  await opt.waitForFunction(() => document.getElementById('filename').value.length > 0);
+  await opt.selectOption('#paper', 'legal');
+  await opt.waitForTimeout(200);
+  const stored = await sw.evaluate(() => chrome.storage.sync.get('paper'));
+  check(stored.paper === 'legal', 'options page saves changes');
+  await opt.screenshot({ path: `${OUT}/options.png`, fullPage: true });
+}
+
+await ctx.close();
+console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
+console.log(`Images and downloads: ${OUT}`);
+process.exit(failures ? 1 : 0);

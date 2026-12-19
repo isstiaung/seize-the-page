@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Screenshot</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="capture.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="meta">
+      <h1 id="title">Loading capture…</h1>
+      <p id="subtitle"></p>
+    </div>
+    <div class="actions">
+      <span id="capture-actions" class="actions" hidden>
+        <button class="primary" data-action="download" title="Download (⌘/Ctrl+S)">Download</button>
+        <button data-action="alt"></button>
+        <button data-action="pdf">PDF</button>
+        <button data-action="copy" title="Copy (⌘/Ctrl+C)">Copy</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button data-action="zoom" id="zoom" aria-pressed="false">Actual size</button>
+        <button data-action="delete" class="quiet">Delete</button>
+        <span class="sep" aria-hidden="true"></span>
+      </span>
+      <a class="button" href="files.html">All screenshots</a>
+      <a class="button" href="options.html">Options</a>
+    </div>
+  </header>
+
+  <div id="notice" class="notice" hidden></div>
+  <main id="stage" class="stage fit"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

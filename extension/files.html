@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All screenshots · Tallshot</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="files.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="meta">
+      <h1>All screenshots</h1>
+      <p id="summary">Loading…</p>
+    </div>
+    <div class="actions">
+      <label class="select-all"><input type="checkbox" id="select-all"> Select all</label>
+      <button id="download-selected" disabled>Download</button>
+      <button id="delete-selected" class="quiet" disabled>Delete</button>
+      <span class="sep" aria-hidden="true"></span>
+      <a class="button" href="options.html">Options</a>
+    </div>
+  </header>
+
+  <p id="empty" class="notice" hidden>No screenshots yet. Click the Tallshot button or press its shortcut on any page.</p>
+  <main id="grid" class="grid"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
