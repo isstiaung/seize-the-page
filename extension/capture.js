@@ -35,7 +35,13 @@ async function init() {
   const notes = [];
   if (capture.visibleOnly) notes.push('Chrome does not let extensions scroll this page, so only the visible part was captured.');
   if (capture.parts.length > 1) notes.push(`This page is very tall, so it was saved as ${capture.parts.length} images stacked top to bottom. Downloads include all of them.`);
-  if (capture.truncated) notes.push('The page kept loading more as it scrolled, so the capture stopped after 250 screens.');
+  if (capture.stopReason === 'stopped') {
+    notes.push('You stopped the capture, so the screenshot ends partway down the page.');
+  } else if (capture.truncated) {
+    notes.push(capture.maxScreens
+      ? `The page kept loading more as it scrolled, so the capture stopped after ${capture.maxScreens} more screen${capture.maxScreens === 1 ? '' : 's'}. You can change this in Options.`
+      : 'The page kept loading more as it scrolled, so the capture stopped after 250 screens.');
+  }
   if (notes.length) {
     $('notice').textContent = notes.join(' ');
     $('notice').hidden = false;

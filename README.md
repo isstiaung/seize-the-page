@@ -28,6 +28,7 @@ The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it s
 - Click the toolbar button, or press **Alt+Shift+P** (change it at `chrome://extensions/shortcuts`).
   If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Tallshot without a shortcut. Set one for Tallshot at `chrome://extensions/shortcuts`.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
+- To stop early, click the Tallshot button again. It keeps what it has captured so far.
 - In the result tab:
   - **Download** in your chosen format (⌘/Ctrl+S; ⇧⌘/Ctrl+S asks where to save), the other format, or **PDF**
   - **Copy** (⌘/Ctrl+C)
@@ -41,6 +42,7 @@ Right-click the toolbar button and choose **Options**:
 
 | Option | Default |
 |---|---|
+| Infinite scroll | Capture the page as it first loaded, plus at most 10 more screens of newly loaded content (1–500) |
 | Image format | PNG (or JPG) |
 | PDF page size | US Letter. Also Letter landscape, Legal (portrait or landscape), A4 (portrait or landscape), or the full image on one page |
 | PDF extras | Print the URL and capture time on each page (off); keep links clickable (on) |
@@ -73,7 +75,7 @@ Right-click the toolbar button and choose **Options**:
 
 - Chrome blocks extensions from scripting its own pages (`chrome://`, the new tab page, the Chrome Web Store). Tallshot captures the visible part if Chrome allows it, and otherwise explains why it can't.
 - For `file://` pages, turn on **Allow access to file URLs** on the extension's details page. The error page has a button that takes you there.
-- Infinite-scroll pages stop after 250 screens.
+- Infinite-scroll pages stop 10 screens past their original bottom (change it in Options), or when you click the button again. Ordinary long pages are captured in full, up to 1,000 screens.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
 
 ## Develop and release

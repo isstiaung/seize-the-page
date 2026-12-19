@@ -26,6 +26,11 @@ form.addEventListener('change', async (e) => {
   const field = e.target;
   if (!field.name) return;
   let value = field.type === 'checkbox' ? field.checked : field.value;
+  if (field.type === 'number') {
+    const n = Math.round(Number(value));
+    value = Number.isFinite(n) && n > 0 ? Math.min(Number(field.max), Math.max(Number(field.min), n)) : DEFAULTS[field.name];
+    field.value = value;
+  }
   if (field.name === 'filename' && !value.trim()) {
     value = DEFAULTS.filename;
     field.value = value;

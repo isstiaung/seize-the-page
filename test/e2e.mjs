@@ -32,7 +32,7 @@ self.__test = async (url) => {
     let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     parts.push(btoa(s));
   }
-  return { id: rec.id, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, links: rec.links, parts };
+  return { id: rec.id, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, stopReason: rec.stopReason, maxScreens: rec.maxScreens, links: rec.links, parts };
 };
 `);
 
@@ -58,6 +58,11 @@ ${Array.from({length:30},(_,i)=>`<div class=b style="background:${rgb(bandColor(
 const longPage = `<!doctype html><html><head><style>body{margin:0}.b{height:200px}</style></head><body>
 ${Array.from({length:150},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}</body></html>`;
 
+// An endless feed: 4000px at first, and 1000px more whenever you near the bottom.
+const feedPage = `<!doctype html><html><head><style>body{margin:0}.b{height:200px}</style></head><body><div id=feed>
+${Array.from({length:20},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}</div>
+<script>let n=20;addEventListener('scroll',()=>{if(scrollY+innerHeight>document.documentElement.scrollHeight-300){for(let k=0;k<5;k++){const d=document.createElement('div');d.className='b';d.style.background='rgb('+[(n*53)%200+30,(n*97)%200+30,(n*151)%200+30]+')';feed.append(d);n++;}}})</script></body></html>`;
+
 const ctx = await chromium.launchPersistentContext(path.join(TMP, 'profile'), {
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chromium' }),
   headless: true,
@@ -66,7 +71,7 @@ const ctx = await chromium.launchPersistentContext(path.join(TMP, 'profile'), {
 });
 await ctx.route('http://tallshot.test/**', (route) => {
   const u = new URL(route.request().url());
-  route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : windowPage });
+  route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : u.pathname === '/feed' ? feedPage : windowPage });
 });
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
@@ -227,6 +232,36 @@ async function run(urlPath) {
   const stored = await sw.evaluate(() => chrome.storage.sync.get('paper'));
   check(stored.paper === 'legal', 'options page saves changes');
   await opt.screenshot({ path: `${OUT}/options.png`, fullPage: true });
+}
+
+{ // infinite scroll: whole original page plus at most N more screens
+  for (const pg of ctx.pages()) await pg.close();
+  await sw.evaluate(() => chrome.storage.sync.set({ maxScreens: 3 }));
+  const { res, page } = await run('/feed');
+  const s = res.scale;
+  const vh = await page.evaluate(() => innerHeight);
+  const h = res.height / s;
+  check(res.truncated && res.stopReason === 'limit' && res.maxScreens === 3, `feed stops at the limit (${res.stopReason}, max ${res.maxScreens})`);
+  check(h > 4000 + 2 * vh && h <= 4000 + 3 * vh + 1, `feed image is the original 4000px plus 3 screens or less (${h} css px, screen ${vh})`);
+  await sw.evaluate(() => chrome.storage.sync.remove('maxScreens'));
+  const { DEFAULTS } = await import(new URL('../extension/settings.js', import.meta.url));
+  const def = DEFAULTS.maxScreens;
+  check(def === 10, `default limit is 10 more screens (${def})`);
+}
+
+{ // pressing the button again stops the capture and keeps what was captured
+  for (const pg of ctx.pages()) await pg.close();
+  const page = await ctx.newPage();
+  await page.goto('http://tallshot.test/long');
+  await page.bringToFront();
+  await sw.evaluate((u) => { self.__pending = self.__test(u); self.__pending.catch(() => {}); }, 'http://tallshot.test/long');
+  await new Promise((r) => setTimeout(r, 2500));
+  await sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); chrome.action.onClicked.dispatch(tab); }, 'http://tallshot.test/long');
+  const res = await sw.evaluate(() => self.__pending);
+  const h = res.height / res.scale;
+  check(res.stopReason === 'stopped' && h > 0 && h < 30000, `second press stops and keeps a partial capture (${h} css px of 30000)`);
+  const restored = await page.evaluate(() => document.documentElement.getAttribute('style'));
+  check(!restored, 'page styles restored after stopping');
 }
 
 await ctx.close();

@@ -30,6 +30,13 @@
         </div>
       </div>
       <div class="row">
+        <label class="label" for="maxScreens">Infinite scroll</label>
+        <div class="control stack">
+          <label>Load at most <input type="number" id="maxScreens" name="maxScreens" min="1" max="500" step="1" class="narrow"> more screens</label>
+          <p class="hint">Feeds that load more as you scroll would never end. Tallshot captures the whole page as it first loaded, then at most this many screens of newly loaded content. A screen is one window height. To stop sooner, click the Tallshot button again during a capture; it keeps what it has so far.</p>
+        </div>
+      </div>
+      <div class="row">
         <div class="label" id="format-label">Image format</div>
         <div class="control" role="radiogroup" aria-labelledby="format-label">
           <label><input type="radio" name="format" value="png"> PNG <span class="hint">lossless, larger</span></label>

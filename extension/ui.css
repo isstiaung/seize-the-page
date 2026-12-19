@@ -206,3 +206,12 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 16
 
 body.busy, body.busy button { cursor: progress; }
 .notice.error .hint { margin: 10px 0 14px; }
+input[type=number] {
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+input.narrow { width: 5.5em; font-variant-numeric: tabular-nums; }
