@@ -1,6 +1,6 @@
 // Functions injected into the captured tab with chrome.scripting.executeScript.
 // Each one is serialized on its own, so it must not use anything outside its
-// own body. They share state through window.__tallshot, which lives in the
+// own body. They share state through window.__seizeThePage, which lives in the
 // extension's isolated world and is invisible to the page.
 //
 // Stitching model: every frame reports its "offset", the y position in the
@@ -12,9 +12,9 @@
 export function pagePrepare(token) {
   // A previous capture that never finished (the worker died) left styles
   // behind; put them back before reading the page.
-  if (window.__tallshot) {
+  if (window.__seizeThePage) {
     try {
-      window.__tallshot.restoreAll();
+      window.__seizeThePage.restoreAll();
     } catch {}
   }
 
@@ -54,8 +54,8 @@ export function pagePrepare(token) {
   state.setStyle = setStyle;
 
   state.restoreAll = () => {
-    if (window.__tallshot !== state) return;
-    delete window.__tallshot;
+    if (window.__seizeThePage !== state) return;
+    delete window.__seizeThePage;
     clearTimeout(state.watchdog);
     for (const [el, prop, value, priority] of state.restore.reverse()) {
       if (value) el.style.setProperty(prop, value, priority);
@@ -73,11 +73,11 @@ export function pagePrepare(token) {
     clearTimeout(state.watchdog);
     state.watchdog = setTimeout(state.restoreAll, 20_000);
   };
-  window.__tallshot = state;
+  window.__seizeThePage = state;
   state.kick();
   // The port closes when the extension's worker stops or reloads mid-capture.
   try {
-    state.port = chrome.runtime.connect({ name: 'tallshot-capture' });
+    state.port = chrome.runtime.connect({ name: 'seize-the-page-capture' });
     state.port.onDisconnect.addListener(() => state.restoreAll());
   } catch {}
 
@@ -169,7 +169,7 @@ export function pagePrepare(token) {
 // (the page navigated or reloaded). allowMore: the capture may still take
 // screens of newly loaded content, so wait briefly at the bottom for more.
 export async function pageStep(token, allowMore = true) {
-  const state = window.__tallshot;
+  const state = window.__seizeThePage;
   if (!state || state.token !== token) return null;
   state.kick();
   state.frame++;
@@ -407,6 +407,6 @@ export async function pageStep(token, allowMore = true) {
 }
 
 export function pageRestore(token) {
-  const state = window.__tallshot;
+  const state = window.__seizeThePage;
   if (state && (!token || state.token === token)) state.restoreAll();
 }

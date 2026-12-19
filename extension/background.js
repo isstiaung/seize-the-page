@@ -39,7 +39,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     chrome.action.setTitle({ tabId: tab.id, title: 'Stopping…' }).catch(() => {});
     return;
   }
-  // Nothing to capture on Tallshot's own pages.
+  // Nothing to capture on Seize the Page's own pages.
   if (tab.url?.startsWith(EXTENSION_ORIGIN)) return;
   if (Date.now() - (finishedAt.get(tab.id) || 0) < PRESS_GRACE_MS) return;
   try {
@@ -51,7 +51,7 @@ chrome.action.onClicked.addListener(async (tab) => {
     }
     await openResult(tab, `id=${encodeURIComponent(record.id)}`);
   } catch (err) {
-    console.error('Tallshot capture failed', err);
+    console.error('Seize the Page capture failed', err);
     const msg = String(err?.message || err);
     const now = await chrome.tabs.get(tab.id).catch(() => null);
     if (!now) return; // the tab was closed mid-capture: nothing to show
@@ -69,7 +69,7 @@ chrome.action.onClicked.addListener(async (tab) => {
 // The page keeps a port open while a capture is running; if this worker stops,
 // the port closes and the page restores itself.
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'tallshot-capture') port.disconnect();
+  if (port.name !== 'seize-the-page-capture') port.disconnect();
 });
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -324,7 +324,7 @@ async function autoDownload(record) {
     await saveFiles(await exportImages(record, settings), settings, { saveAs: false });
     return true;
   } catch (err) {
-    console.error('Tallshot auto-download failed; opening the result tab instead', err);
+    console.error('Seize the Page auto-download failed; opening the result tab instead', err);
     return false;
   }
 }
@@ -363,7 +363,7 @@ function explain(msg, tab) {
     return { code: 'pinch', text: 'The page is pinch-zoomed. Zoom back out with a pinch or trackpad gesture, then try again.' };
   }
   if (url.startsWith('file:')) {
-    return { code: 'file', text: 'To capture files on your computer, allow Tallshot to access file URLs, then try again.' };
+    return { code: 'file', text: 'To capture files on your computer, allow Seize the Page to access file URLs, then try again.' };
   }
   if (/^(chrome|edge|about|chrome-extension|devtools|view-source):/.test(url) || /chromewebstore\.google\.com|chrome\.google\.com\/webstore/.test(url) || /cannot be scripted|Cannot access/i.test(msg)) {
     return { code: 'restricted', text: 'Chrome does not let extensions capture this page (browser pages, the new tab page and the Web Store). Try a regular web page.' };

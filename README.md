@@ -1,34 +1,36 @@
-# Tallshot
+# Seize the Page
 
-A free, private full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, no upsell, and nothing leaves your browser.
+*Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, no upsell, and nothing leaves your browser.
 
 ## Install
 
-Chrome loads Tallshot from a folder on your disk, so keep it in a dedicated folder that you never move or delete: `~/Extensions/tallshot`.
+Chrome loads Seize the Page from a folder on your disk, so keep it in a dedicated folder that you never move or delete: `~/Extensions/seize-the-page`.
 
-1. Get the files into `~/Extensions/tallshot`, in one of two ways:
-   - **From a release:** download `tallshot-<version>.zip` from the repo's GitHub Releases and unzip it into `~/Extensions/` (it unpacks to a `tallshot/` folder).
+1. Get the files into `~/Extensions/seize-the-page`, in one of two ways:
+   - **From a release:** download `seize-the-page-<version>.zip` from the repo's GitHub Releases and unzip it into `~/Extensions/` (it unpacks to a `seize-the-page/` folder).
    - **From this repo:** run `npm run install-local`.
-2. Open `chrome://extensions`. Tallshot also works in Edge, Brave, Arc and other Chromium browsers, version 121+.
+2. Open `chrome://extensions`. Seize the Page also works in Edge, Brave, Arc and other Chromium browsers, version 121+.
 3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose `~/Extensions/tallshot`.
-5. Pin Tallshot from the puzzle-piece menu so the button stays in the toolbar.
+4. Click **Load unpacked** and choose `~/Extensions/seize-the-page`.
+5. Pin Seize the Page from the puzzle-piece menu so the button stays in the toolbar.
 
 The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it stays the same whichever folder Chrome loads it from.
 
 ### Update
 
+Installed it as **Tallshot** in `~/Extensions/tallshot`? Keep that folder: `npm run install-local` keeps updating it, and the ID, library and options carry over.
+
 1. Put the new files in the same folder: run `npm run install-local`, or unzip the new release over the old one.
-2. Click the **reload arrow** on Tallshot's card in `chrome://extensions`.
+2. Click the **reload arrow** on Seize the Page's card in `chrome://extensions`.
 
 **Never click Remove to update.** Chrome deletes an extension's data when it is removed, including your **All screenshots** library and your options, even if you load it again straight away. Reloading keeps them. To keep a screenshot for good, download it.
 
 ## Use
 
 - Click the toolbar button, or press **Alt+Shift+P** (change it at `chrome://extensions/shortcuts`).
-  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Tallshot without a shortcut. Set one for Tallshot at `chrome://extensions/shortcuts`.
+  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Set one for Seize the Page at `chrome://extensions/shortcuts`.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
-- To stop early, click the Tallshot button again. It keeps what it has captured so far.
+- To stop early, click the Seize the Page button again. It keeps what it has captured so far.
 - In the result tab:
   - **Download** in your chosen format (⌘/Ctrl+S; ⇧⌘/Ctrl+S asks where to save), the other format, or **PDF**
   - **Copy** (⌘/Ctrl+C)
@@ -48,7 +50,7 @@ Right-click the toolbar button and choose **Options**:
 | PDF extras | Print the URL and capture time on each page (off); keep links clickable (on) |
 | File name template | `screencapture-{url}-{date:yyyy-MM-dd-HH_mm_ss}`. Tokens: `{url}` `{domain}` `{path}` `{title}` `{date:…}` |
 | Copy | Shrink to 25 megapixels so Google Docs and Slides accept the paste (on) |
-| Downloads folder, Save As, auto-download | Off. These need the optional Downloads permission, which Tallshot asks for only when you turn one on |
+| Downloads folder, Save As, auto-download | Off. These need the optional Downloads permission, which Seize the Page asks for only when you turn one on |
 
 ## How it works
 
@@ -73,7 +75,7 @@ Right-click the toolbar button and choose **Options**:
 
 ## Limits
 
-- Chrome blocks extensions from scripting its own pages (`chrome://`, the new tab page, the Chrome Web Store). Tallshot captures the visible part if Chrome allows it, and otherwise explains why it can't.
+- Chrome blocks extensions from scripting its own pages (`chrome://`, the new tab page, the Chrome Web Store). Seize the Page captures the visible part if Chrome allows it, and otherwise explains why it can't.
 - For `file://` pages, turn on **Allow access to file URLs** on the extension's details page. The error page has a button that takes you there.
 - Infinite-scroll pages stop 10 screens past their original bottom (change it in Options), or when you click the button again. Ordinary long pages are captured in full, up to 1,000 screens.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
@@ -84,12 +86,12 @@ Right-click the toolbar button and choose **Options**:
 npm install
 npx playwright install chromium
 npm test               # end-to-end test in headless Chromium
-npm run install-local  # copy extension/ to ~/Extensions/tallshot, then click reload in Chrome
+npm run install-local  # copy extension/ to ~/Extensions/seize-the-page, then click reload in Chrome
 ```
 
 To release a new version:
 
-1. Run `npm run set-version 1.2.3`. It updates `extension/manifest.json` and `package.json`.
+1. Run `npm run set-version 1.2.3`. It updates `extension/manifest.json`, `package.json` and `package-lock.json`.
 2. Open a pull request and merge it. CI runs the end-to-end test on every pull request.
 3. Tag the merge and push the tag: `git tag v1.2.3 && git push origin v1.2.3`.
 
@@ -97,11 +99,11 @@ The tag starts `.github/workflows/release.yml`. It:
 
 - fails if the tag and the files disagree on the version
 - runs the test
-- zips `extension/` into `tallshot-1.2.3.zip`
+- zips `extension/` into `seize-the-page-1.2.3.zip`
 - publishes a GitHub Release with the zip attached
 
 **Run workflow** on the Actions tab does a trial run that builds the zip as an artifact and publishes nothing.
 
 There is no Chrome Web Store listing. Chrome won't install a `.crx` from outside the store, so releases are zips that you load unpacked.
 
-The private key behind the pinned ID is at `~/.config/tallshot/tallshot.pem`, outside the repo. Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Tallshot ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
+The private key behind the pinned ID is at `~/.config/tallshot/tallshot.pem`, outside the repo (the folder keeps the app's old name, Tallshot). Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Seize the Page ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
