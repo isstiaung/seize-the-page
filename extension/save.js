@@ -24,13 +24,16 @@ export async function saveFiles(files, settings, { saveAs = settings.saveAs } = 
   const askWhere = saveAs && files.length === 1;
   for (const f of files) {
     const url = await blobUrl(f.blob);
+    const download = (filename) => chrome.downloads.download({ url, filename, saveAs: askWhere, conflictAction: 'uniquify' });
     try {
-      await chrome.downloads.download({
-        url,
-        filename: dir ? `${dir}/${f.name}` : f.name,
-        saveAs: askWhere,
-        conflictAction: 'uniquify',
-      });
+      try {
+        await download(dir ? `${dir}/${f.name}` : f.name);
+      } catch (err) {
+        // A name Chrome still refuses (an unusual page title, a folder name
+        // reserved on Windows): save with a plain name instead of failing.
+        if (!/invalid filename/i.test(String(err?.message))) throw err;
+        await download(`screencapture-${Date.now()}${f.name.match(/(-\d+)?\.[a-z]+$/i)?.[0] || ''}`);
+      }
     } finally {
       if (url.startsWith('blob:')) setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
     }

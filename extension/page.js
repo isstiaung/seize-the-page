@@ -38,9 +38,11 @@ export function pagePrepare(token) {
     scrollY: window.scrollY,
     el: null,
     elScrollTop: 0,
+    minScroll: 0,
+    lastScrollHeight: 0,
     offset: 0,
     frame: -1,
-    anchor: null,
+    anchors: [],
     port: null,
     watchdog: 0,
   };
@@ -129,6 +131,12 @@ export function pagePrepare(token) {
     setStyle(el, 'scroll-snap-type', 'none');
     setStyle(el, 'overflow-anchor', 'none');
     setStyle(el, 'scrollbar-width', 'none');
+    // Chat-style scrollers (flex column-reverse) count scrollTop from 0 at
+    // the bottom down to negative values at the top.
+    const start = el.scrollTop;
+    el.scrollTop = -1;
+    if (el.scrollTop < 0) state.minScroll = -(el.scrollHeight - el.clientHeight);
+    el.scrollTop = start;
     const r = el.getBoundingClientRect();
     const x = Math.max(0, r.left + el.clientLeft);
     const y = Math.max(0, r.top + el.clientTop);
@@ -147,6 +155,7 @@ export function pagePrepare(token) {
     token,
     crop,
     viewportWidth: innerWidth,
+    viewportHeight: innerHeight,
     dpr: window.devicePixelRatio,
     total: state.el ? state.el.scrollHeight : root.scrollHeight,
     title: document.title,
@@ -157,8 +166,9 @@ export function pagePrepare(token) {
 
 // Moves to the next frame and waits until it is ready to be captured.
 // Returns { token, offset, done, links } or null if the capture state is gone
-// (the page navigated or reloaded).
-export async function pageStep(token) {
+// (the page navigated or reloaded). allowMore: the capture may still take
+// screens of newly loaded content, so wait briefly at the bottom for more.
+export async function pageStep(token, allowMore = true) {
   const state = window.__tallshot;
   if (!state || state.token !== token) return null;
   state.kick();
@@ -191,6 +201,17 @@ export async function pageStep(token) {
     }
   };
 
+  const hasInteractiveChild = (layer) => {
+    let n = 0;
+    for (const child of layer.querySelectorAll('*')) {
+      if (++n > 400) return true;
+      if (getComputedStyle(child).pointerEvents === 'none') continue;
+      const cr = child.getBoundingClientRect();
+      if (cr.width > 0 && cr.height > 0) return true;
+    }
+    return false;
+  };
+
   // Sticky elements become relative so they stay where they sit in the flow
   // (relative keeps them a containing block for their absolute children).
   // Fixed elements (headers, chat bubbles, cookie bars) stay in the first
@@ -211,17 +232,21 @@ export async function pageStep(token) {
         const seen = state.fixedSeen.get(el);
         if (!seen) {
           state.fixedSeen.set(el, { top: r.top, scroll: scrollNow });
-        } else if (seen.scroll !== scrollNow && Math.abs(r.top - seen.top) > 1) {
-          // It moves with the page (a transformed ancestor contains it), so
-          // it is ordinary content.
+        } else if (seen.scroll !== scrollNow && Math.abs(r.top - seen.top + (scrollNow - seen.scroll)) <= 2) {
+          // It moved up exactly as far as the page scrolled (a transformed
+          // ancestor contains it), so it is ordinary content. Fixed elements
+          // that shift for other reasons (a nav that snaps to top:0 once a
+          // promo bar scrolls away, a bobbing chat bubble) are still hidden.
           state.scrolling.add(el);
           continue;
         }
         if (!hideFixed) continue;
         // Full-screen layers behind the content are backgrounds: keep them.
+        // A click-through layer is kept only if nothing in it is interactive
+        // (otherwise it is a container for floating widgets).
         const covers = r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9;
         const z = parseInt(cs.zIndex, 10);
-        if (covers && ((z < 0) || cs.pointerEvents === 'none')) continue;
+        if (covers && (z < 0 || (cs.pointerEvents === 'none' && !hasInteractiveChild(el)))) continue;
         state.hidden.add(el);
         state.setStyle(el, 'transition', 'none');
         state.setStyle(el, 'opacity', '0');
@@ -258,32 +283,39 @@ export async function pageStep(token) {
     if (waits.length) await Promise.race([Promise.all(waits), sleep(Math.max(0, deadline - Date.now()))]);
   };
 
-  // An element near the bottom of the current frame, remembered with its
-  // position in the image, so the next frame can be placed by finding it.
-  const pickAnchor = () => {
-    const x = crop.x + crop.width / 2;
-    for (const yIn of [crop.height - 4, crop.height * 0.75, crop.height / 2]) {
-      const stack = document.elementsFromPoint(x, crop.y + yIn);
-      for (const el of stack) {
-        if (el === document.documentElement || el === document.body || el === state.el) continue;
-        if (state.el && !state.el.contains(el)) continue;
-        let fixed = false;
-        for (let n = el; n && n !== document.body; n = n.parentElement) {
-          if (getComputedStyle(n).position === 'fixed') {
-            fixed = true;
-            break;
+  // Elements spread over the current frame, remembered with their positions
+  // in the image. When the layout changes between frames, the next frame is
+  // placed where most of them say it belongs (one element alone can be
+  // fooled by parallax or animation).
+  const pickAnchors = () => {
+    const anchors = [];
+    const seen = new Set();
+    for (const fy of [0.95, 0.75, 0.5, 0.25]) {
+      for (const fx of [0.25, 0.5, 0.75]) {
+        const stack = document.elementsFromPoint(crop.x + crop.width * fx, crop.y + crop.height * fy);
+        for (const el of stack) {
+          if (el === document.documentElement || el === document.body || el === state.el) continue;
+          if (state.el && !state.el.contains(el)) continue;
+          if (seen.has(el)) break;
+          let fixed = false;
+          for (let n = el; n && n !== document.body; n = n.parentElement) {
+            if (getComputedStyle(n).position === 'fixed') {
+              fixed = true;
+              break;
+            }
           }
+          if (fixed) continue;
+          seen.add(el);
+          anchors.push({ el, imgTop: state.offset + (el.getBoundingClientRect().top - crop.y) });
+          break;
         }
-        if (fixed) continue;
-        const top = el.getBoundingClientRect().top;
-        return { el, imgTop: state.offset + (top - crop.y) };
       }
     }
-    return null;
+    return anchors;
   };
 
   const before = getScroll();
-  const target = first ? 0 : before + crop.height;
+  const target = first ? state.minScroll : before + crop.height;
   setScroll(target);
   await frame();
   // Run the fixed/sticky pass after the page's own scroll handlers, and
@@ -300,14 +332,17 @@ export async function pageStep(token) {
     if (after <= before + 0.5) {
       return { token, done: true };
     }
-    const fromAnchor = () => {
-      const a = state.anchor;
-      if (!a || !a.el.isConnected) return null;
-      const top = a.el.getBoundingClientRect().top;
-      return a.imgTop - (top - crop.y);
-    };
-    let offset = fromAnchor();
-    if (offset === null || offset <= state.offset) offset = state.offset + (after - before);
+    // If the page's height didn't change, nothing shifted: the scroll
+    // distance is exact. Otherwise follow the anchors' consensus.
+    let offset = state.offset + (after - before);
+    if (Math.abs(scroller.scrollHeight - state.lastScrollHeight) > 1) {
+      const votes = state.anchors
+        .filter((a) => a.el.isConnected)
+        .map((a) => a.imgTop - (a.el.getBoundingClientRect().top - crop.y))
+        .sort((a, b) => a - b);
+      const median = votes.length ? votes[Math.floor(votes.length / 2)] : null;
+      if (median !== null && median > state.offset) offset = median;
+    }
     // If the layout shrank above us, the new frame starts past the end of
     // the previous one; scroll back to close the gap.
     const gap = offset - (state.offset + crop.height);
@@ -348,14 +383,26 @@ export async function pageStep(token) {
     });
   }
 
-  state.anchor = pickAnchor();
-  const max = scroller.scrollHeight - (state.el ? state.el.clientHeight : root.clientHeight);
+  state.anchors = pickAnchors();
+  state.lastScrollHeight = scroller.scrollHeight;
+  const maxScroll = () => state.minScroll + scroller.scrollHeight - (state.el ? state.el.clientHeight : root.clientHeight);
+  let done = after >= maxScroll() - 1;
+  // Feeds that only fetch when you near the bottom need a moment to load.
+  if (done && allowMore) {
+    const height = scroller.scrollHeight;
+    for (let i = 0; i < 6 && done; i++) {
+      await sleep(200);
+      if (scroller.scrollHeight > height + 1) done = after >= maxScroll() - 1;
+    }
+  }
   return {
     token,
     offset: state.offset,
-    done: after >= max - 1,
-    total: state.offset + (scroller.scrollHeight - after),
+    done,
+    total: state.offset + (scroller.scrollHeight - (after - state.minScroll)),
     links,
+    viewportWidth: innerWidth,
+    viewportHeight: innerHeight,
   };
 }
 

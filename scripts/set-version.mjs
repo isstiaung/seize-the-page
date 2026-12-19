@@ -16,3 +16,11 @@ for (const file of ['extension/manifest.json', 'package.json']) {
   fs.writeFileSync(p, `${JSON.stringify(json, null, 2)}\n`);
   console.log(`${file} -> ${version}`);
 }
+const lockPath = path.join(root, 'package-lock.json');
+if (fs.existsSync(lockPath)) {
+  const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  lock.version = version;
+  if (lock.packages?.['']) lock.packages[''].version = version;
+  fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  console.log(`package-lock.json -> ${version}`);
+}

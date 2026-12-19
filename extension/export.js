@@ -11,6 +11,14 @@ const CSS_PX_TO_PT = 0.75;
 const COPY_MAX_PIXELS = 25_000_000;
 const CANVAS_MAX_SIDE = 32_000;
 
+// Every canvas Tallshot draws on is kept in ordinary memory rather than on the
+// graphics card. The images are huge (up to 64 megapixels), and building them
+// on the GPU was linked to browser GPU-process crashes. The option only takes
+// effect on a canvas's first getContext call, so always go through this.
+export function context2d(canvas) {
+  return canvas.getContext('2d', { willReadFrequently: true });
+}
+
 export async function exportImages(capture, settings, format = settings.format) {
   const count = capture.parts.length;
   const files = [];
@@ -49,7 +57,7 @@ export async function exportPdf(capture, settings) {
   for (let top = 0; top < capture.height; top += slicePx) {
     const h = Math.min(slicePx, capture.height - top);
     const canvas = new OffscreenCanvas(W, h);
-    const ctx = canvas.getContext('2d');
+    const ctx = context2d(canvas);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, W, h);
     await reader.draw(ctx, top, h, 1);
@@ -91,7 +99,7 @@ export async function exportClipboard(capture, fit) {
   const scale = Math.min(1, Math.sqrt(COPY_MAX_PIXELS / (W * H)), CANVAS_MAX_SIDE / H);
   if (scale === 1 && capture.parts.length === 1) return { blob: capture.parts[0], partial: false, scaled: false };
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(W * scale)), Math.max(1, Math.round(H * scale)));
-  const ctx = canvas.getContext('2d');
+  const ctx = context2d(canvas);
   ctx.imageSmoothingQuality = 'high';
   const reader = new PartReader(capture);
   await reader.init();
@@ -107,7 +115,7 @@ export async function makeThumbnail(source, sourceHeight) {
   const k = w / bitmap.width;
   const h = Math.max(1, Math.min(Math.round((sourceHeight ?? bitmap.height) * k), 360));
   const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext('2d');
+  const ctx = context2d(canvas);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, bitmap.width, h / k, 0, 0, w, h);
   if (source instanceof Blob) bitmap.close();
@@ -117,7 +125,7 @@ export async function makeThumbnail(source, sourceHeight) {
 async function toJpeg(blob) {
   const bitmap = await createImageBitmap(blob);
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const ctx = canvas.getContext('2d');
+  const ctx = context2d(canvas);
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0);
@@ -176,6 +184,9 @@ class PartReader {
       const y0 = Math.max(top, pTop);
       const y1 = Math.min(top + h, pBottom);
       ctx.drawImage(bmp, 0, y0 - pTop, bmp.width, y1 - y0, 0, (y0 - top) * k, bmp.width * k, (y1 - y0) * k);
+      // Done with this part: free it now rather than holding every decoded
+      // part (up to 256 MB each) until the end.
+      if (y1 === pBottom) this.release(i);
     }
   }
 

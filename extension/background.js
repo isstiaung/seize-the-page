@@ -1,7 +1,7 @@
 import { saveCapture } from './db.js';
 import { pagePrepare, pageStep, pageRestore } from './page.js';
 import { getSettings } from './settings.js';
-import { exportImages, makeThumbnail } from './export.js';
+import { exportImages, makeThumbnail, context2d } from './export.js';
 import { saveFiles, hasDownloadsPermission } from './save.js';
 
 // Chrome allows captureVisibleTab at most twice a second, across all tabs.
@@ -22,20 +22,30 @@ const EXTENSION_ORIGIN = chrome.runtime.getURL('');
 // Captures in progress, by tab id. A second press on the same tab stops the
 // capture and keeps what has been captured so far.
 const running = new Map();
+// When each tab's last capture finished, to ignore a press that was meant to
+// stop a capture but arrived just after it ended.
+const finishedAt = new Map();
+const PRESS_GRACE_MS = 1000;
+// A page step that takes this long means the page is stuck (an alert, a hang).
+const STEP_TIMEOUT_MS = 30_000;
 const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 
 chrome.action.onClicked.addListener(async (tab) => {
   const current = running.get(tab.id);
   if (current) {
+    // Ignore a press right after starting (a double click, a repeating key).
+    if (Date.now() - current.startedAt < PRESS_GRACE_MS) return;
     current.stop = true;
     chrome.action.setTitle({ tabId: tab.id, title: 'Stopping…' }).catch(() => {});
     return;
   }
   // Nothing to capture on Tallshot's own pages.
   if (tab.url?.startsWith(EXTENSION_ORIGIN)) return;
+  if (Date.now() - (finishedAt.get(tab.id) || 0) < PRESS_GRACE_MS) return;
   try {
     const record = await captureTab(tab);
-    if (await autoDownload(record)) {
+    // A capture that was cut short still opens its tab, so the reason shows.
+    if ((await autoDownload(record)) && !record.truncated) {
       await flashBadge(tab.id, '✓', '#15803d');
       return;
     }
@@ -74,12 +84,13 @@ chrome.contextMenus.onClicked.addListener((info) => {
 async function captureTab(tab) {
   const tabId = tab.id;
   if (running.has(tabId)) throw new Error('BUSY');
-  const control = { stop: false };
+  const control = { stop: false, startedAt: Date.now() };
   running.set(tabId, control);
   try {
     return await runCapture(tab, control);
   } finally {
     running.delete(tabId);
+    finishedAt.set(tabId, Date.now());
     chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }).catch(() => {});
   }
 }
@@ -90,8 +101,16 @@ async function runCapture(tab, control) {
   const settings = await getSettings();
   const maxScreens = Math.min(MORE_SCREENS_MAX, Math.max(MORE_SCREENS_MIN, Math.round(Number(settings.maxScreens)) || 10));
   const exec = async (func, args = []) => {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
-    return res?.result;
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('PAGE_HUNG')), STEP_TIMEOUT_MS);
+    });
+    try {
+      const [res] = await Promise.race([chrome.scripting.executeScript({ target: { tabId }, func, args }), timeout]);
+      return res?.result;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   await chrome.action.setBadgeBackgroundColor({ tabId, color: '#1d4ed8' });
@@ -117,8 +136,9 @@ async function runCapture(tab, control) {
     const links = [];
     let drawnBottom = 0; // device px written so far
     let frames = 0;
-    let stopReason = null; // 'stopped' (pressed again) or 'limit' (screen limit reached)
-    let extraScreens = 0; // screens past the page's original bottom (newly loaded content)
+    let stopReason = null; // 'stopped' (pressed again), 'limit' (more-screens limit) or 'cap' (safety cap)
+    // Screens of newly loaded content captured so far, past the page's original bottom.
+    let extraScreens = 0;
     let thumb = null;
 
     const finishPart = async (part) => {
@@ -126,7 +146,7 @@ async function runCapture(tab, control) {
       if (part.drawn < canvas.height) {
         // The last piece is usually shorter than the canvas: trim it.
         const trimmed = new OffscreenCanvas(width, Math.max(1, part.drawn));
-        trimmed.getContext('2d').drawImage(canvas, 0, 0);
+        context2d(trimmed).drawImage(canvas, 0, 0);
         canvas = trimmed;
       }
       if (!thumb) thumb = await makeThumbnail(canvas, canvas.height);
@@ -140,13 +160,16 @@ async function runCapture(tab, control) {
         stopReason = 'stopped';
         break;
       }
-      const step = await exec(pageStep, [token]);
+      const step = await exec(pageStep, [token, extraScreens < maxScreens]);
       if (!step || step.token !== token) throw new Error('PAGE_CHANGED');
       if (!Number.isFinite(step.offset)) break; // the page can't scroll any further
+      // The window was resized (or an infobar or DevTools appeared): frames
+      // would no longer line up.
+      if (Math.abs(step.viewportWidth - info.viewportWidth) > 1 || Math.abs(step.viewportHeight - info.viewportHeight) > 1) {
+        throw new Error('RESIZED');
+      }
 
-      const current = await chrome.tabs.get(tabId);
-      if (!current.active) throw new Error('TAB_SWITCHED');
-      const dataUrl = await captureVisible(current.windowId);
+      const dataUrl = await captureVisible(tabId);
       const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 
       if (!scale) {
@@ -167,7 +190,11 @@ async function runCapture(tab, control) {
       // Draw only rows not drawn yet: an overlapping frame must not cover the
       // previous one (it may hold fixed headers that are now hidden).
       const from = Math.max(destY, drawnBottom);
-      const to = destY + sh;
+      // "N more screens": the image ends exactly N screens past where the page
+      // originally ended, even if this frame reaches further.
+      const limitBottom = info.total + maxScreens * crop.height;
+      const hitLimit = step.offset + crop.height >= limitBottom - 0.5;
+      const to = hitLimit ? Math.min(destY + sh, Math.round(limitBottom * scale)) : destY + sh;
 
       // Pieces entirely above this frame are finished: encode and free them.
       while (blobs.length < parts.length && parts[blobs.length].top + partHeight <= from) {
@@ -180,7 +207,7 @@ async function runCapture(tab, control) {
         }
         const part = parts[index];
         const end = Math.min(to, part.top + partHeight);
-        part.canvas.getContext('2d').drawImage(bitmap, sx, sy + (y - destY), width, end - y, 0, y - part.top, width, end - y);
+        context2d(part.canvas).drawImage(bitmap, sx, sy + (y - destY), width, end - y, 0, y - part.top, width, end - y);
         part.drawn = Math.max(part.drawn, end - part.top);
         y = end;
       }
@@ -193,9 +220,13 @@ async function runCapture(tab, control) {
       await chrome.action.setBadgeText({ tabId, text: `${pct}%` });
 
       if (step.done) break;
-      if (step.offset + crop.height > info.total + 1) extraScreens++;
-      if (extraScreens >= maxScreens || frames >= HARD_MAX_FRAMES) {
+      extraScreens = Math.max(0, (step.offset + crop.height - info.total) / crop.height);
+      if (hitLimit) {
         stopReason = 'limit';
+        break;
+      }
+      if (frames >= HARD_MAX_FRAMES) {
+        stopReason = 'cap';
         break;
       }
     }
@@ -234,7 +265,7 @@ async function captureVisibleOnly(tab, originalError) {
     // captureVisibleTab shoots whatever is showing: make sure it is still this tab.
     const current = await chrome.tabs.get(tab.id);
     if (!current.active) throw new Error('TAB_SWITCHED');
-    dataUrl = await captureVisible(current.windowId);
+    dataUrl = await captureVisible(current.id);
   } catch {
     throw originalError;
   }
@@ -264,14 +295,18 @@ async function captureVisibleOnly(tab, originalError) {
 // windows don't trip Chrome's quota. Retries a couple of times if it does
 // trip, or if Chrome fails to read the frame back (an occasional GPU hiccup).
 let nextSlot = 0;
-async function captureVisible(windowId) {
+async function captureVisible(tabId) {
   for (let attempt = 0; ; attempt++) {
     const now = Date.now();
     const slot = Math.max(now, nextSlot);
     nextSlot = slot + MIN_CAPTURE_GAP_MS;
     if (slot > now) await sleep(slot - now);
+    // captureVisibleTab shoots whatever is showing in the window, so check
+    // right before it that this tab is still the one showing.
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab.active) throw new Error('TAB_SWITCHED');
     try {
-      return await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
+      return await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
     } catch (err) {
       if (attempt < 2 && /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|readback failed/i.test(String(err?.message))) {
         await sleep(1000);
@@ -317,6 +352,12 @@ function explain(msg, tab) {
   }
   if (msg === 'PAGE_CHANGED') {
     return { code: 'changed', text: 'The page navigated or reloaded during the capture. Try again once it has finished loading.' };
+  }
+  if (msg === 'RESIZED') {
+    return { code: 'resized', text: 'The window changed size during the capture. Keep the window as it is until the badge reaches 100%.' };
+  }
+  if (msg === 'PAGE_HUNG') {
+    return { code: 'hung', text: 'The page stopped responding during the capture (an alert or dialog may be open). Close it and try again.' };
   }
   if (msg === 'PINCH_ZOOM') {
     return { code: 'pinch', text: 'The page is pinch-zoomed. Zoom back out with a pinch or trackpad gesture, then try again.' };

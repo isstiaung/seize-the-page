@@ -37,6 +37,8 @@ async function init() {
   if (capture.parts.length > 1) notes.push(`This page is very tall, so it was saved as ${capture.parts.length} images stacked top to bottom. Downloads include all of them.`);
   if (capture.stopReason === 'stopped') {
     notes.push('You stopped the capture, so the screenshot ends partway down the page.');
+  } else if (capture.stopReason === 'cap') {
+    notes.push('This page is extremely long, so the capture stopped after 1,000 screens.');
   } else if (capture.truncated) {
     notes.push(capture.maxScreens
       ? `The page kept loading more as it scrolled, so the capture stopped after ${capture.maxScreens} more screen${capture.maxScreens === 1 ? '' : 's'}. You can change this in Options.`
@@ -47,9 +49,7 @@ async function init() {
     $('notice').hidden = false;
   }
 
-  const fmt = settings.format === 'jpg' ? 'JPG' : 'PNG';
-  document.querySelector('[data-action=download]').textContent = `Download ${fmt}`;
-  document.querySelector('[data-action=alt]').textContent = fmt === 'PNG' ? 'JPG' : 'PNG';
+  labelButtons();
 
   for (const blob of capture.parts) {
     const img = new Image();
@@ -61,9 +61,23 @@ async function init() {
   $('capture-actions').hidden = false;
 }
 
+// Options can change in another tab while this one is open: keep in step.
+function labelButtons() {
+  const fmt = settings.format === 'jpg' ? 'JPG' : 'PNG';
+  document.querySelector('[data-action=download]').textContent = `Download ${fmt}`;
+  document.querySelector('[data-action=alt]').textContent = fmt === 'PNG' ? 'JPG' : 'PNG';
+}
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== 'sync') return;
+  settings = await getSettings();
+  if (capture) labelButtons();
+});
+
 const actions = {
   download: () => save(() => exportImages(capture, settings)),
   alt: () => save(() => exportImages(capture, settings, settings.format === 'jpg' ? 'png' : 'jpg')),
+  saveAs: () => save(() => exportImages(capture, settings), { saveAs: true }),
   pdf: () => save(async () => [await exportPdf(capture, settings)]),
   async copy() {
     const { blob, partial, scaled } = await exportClipboard(capture, settings.fitCopy);
@@ -87,7 +101,8 @@ async function save(makeFiles, opts) {
 }
 
 async function run(action, button) {
-  if (!capture || !actions[action]) return;
+  if (!capture || !actions[action] || document.body.classList.contains('busy')) return;
+  settings = await getSettings();
   if (button) button.disabled = true;
   document.body.classList.add('busy');
   try {
@@ -109,11 +124,16 @@ document.querySelector('.bar').addEventListener('click', (e) => {
 // ⌘/Ctrl+S downloads, ⇧⌘/Ctrl+S asks where to save, ⌘/Ctrl+C copies.
 document.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || !capture) return;
+  // Holding the keys down repeats them; one press, one export.
+  if (e.repeat || document.body.classList.contains('busy')) {
+    if (['s', 'c'].includes(e.key.toLowerCase())) e.preventDefault();
+    return;
+  }
   const key = e.key.toLowerCase();
   if (key === 's') {
     e.preventDefault();
     if (e.shiftKey) {
-      save(() => exportImages(capture, settings), { saveAs: true }).catch((err) => toast(`Couldn't finish: ${err.message}`));
+      run('saveAs');
     } else {
       run('download');
     }
