@@ -1,6 +1,6 @@
 // End-to-end test: loads a copy of the extension into Chromium, captures test
 // pages, and checks the stitched images pixel by pixel.
-//   cd test && npm install && npx playwright install chromium && npm test
+//   npm install && npx playwright install chromium && npm test
 // Set CHROME_PATH to use a different Chromium build.
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';

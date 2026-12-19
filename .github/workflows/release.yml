@@ -1,0 +1,64 @@
+# Checks every pull request. A pushed tag (v1.2.3) also publishes a GitHub
+# Release with the zipped extension. "Run workflow" does a trial run that
+# builds the zip as an artifact and publishes nothing.
+name: Release
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Check versions match (and match the tag)
+        run: node scripts/check-version.mjs $TAG
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end test
+        run: npm test
+        env:
+          OUT_DIR: ${{ runner.temp }}/e2e-out
+
+      - name: Upload test images
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-out
+          path: ${{ runner.temp }}/e2e-out
+
+      - name: Package
+        run: npm run package
+
+      - name: Upload zip (trial runs and pull requests)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tallshot-zip
+          path: dist/*.zip
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        run: gh release create "$TAG" dist/*.zip --title "Tallshot $TAG" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
