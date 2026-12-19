@@ -1,0 +1,17 @@
+{
+  "name": "tallshot",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/e2e.mjs",
+    "install-local": "sh scripts/install-local.sh",
+    "set-version": "node scripts/set-version.mjs",
+    "check-version": "node scripts/check-version.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.57.0",
+    "pngjs": "^7.0.0"
+  }
+}

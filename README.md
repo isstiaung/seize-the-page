@@ -2,12 +2,26 @@
 
 A free, private full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, no upsell, and nothing leaves your browser.
 
-## Install (unpacked)
+## Install
 
-1. Open `chrome://extensions` (also works in Edge, Brave, Arc and other Chromium browsers, version 121+).
-2. Turn on **Developer mode** (top right).
-3. Click **Load unpacked** and choose the `extension/` folder in this repo.
-4. Pin Tallshot from the puzzle-piece menu so the button stays in the toolbar.
+Chrome loads Tallshot from a folder on your disk, so keep it in a dedicated folder that you never move or delete: `~/Extensions/tallshot`.
+
+1. Get the files into `~/Extensions/tallshot`, in one of two ways:
+   - **From a release:** download `tallshot-<version>.zip` from the repo's GitHub Releases and unzip it into `~/Extensions/` (it unpacks to a `tallshot/` folder).
+   - **From this repo:** run `npm run install-local`.
+2. Open `chrome://extensions`. Tallshot also works in Edge, Brave, Arc and other Chromium browsers, version 121+.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked** and choose `~/Extensions/tallshot`.
+5. Pin Tallshot from the puzzle-piece menu so the button stays in the toolbar.
+
+The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it stays the same whichever folder Chrome loads it from.
+
+### Update
+
+1. Put the new files in the same folder: run `npm run install-local`, or unzip the new release over the old one.
+2. Click the **reload arrow** on Tallshot's card in `chrome://extensions`.
+
+**Never click Remove to update.** Chrome deletes an extension's data when it is removed, including your **All screenshots** library and your options, even if you load it again straight away. Reloading keeps them. To keep a screenshot for good, download it.
 
 ## Use
 
@@ -61,3 +75,31 @@ Right-click the toolbar button and choose **Options**:
 - For `file://` pages, turn on **Allow access to file URLs** on the extension's details page. The error page has a button that takes you there.
 - Infinite-scroll pages stop after 250 screens.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
+
+## Develop and release
+
+```sh
+npm install
+npx playwright install chromium
+npm test               # end-to-end test in headless Chromium
+npm run install-local  # copy extension/ to ~/Extensions/tallshot, then click reload in Chrome
+```
+
+To release a new version:
+
+1. Run `npm run set-version 1.2.3`. It updates `extension/manifest.json` and `package.json`.
+2. Open a pull request and merge it. CI runs the end-to-end test on every pull request.
+3. Tag the merge and push the tag: `git tag v1.2.3 && git push origin v1.2.3`.
+
+The tag starts `.github/workflows/release.yml`. It:
+
+- fails if the tag and the files disagree on the version
+- runs the test
+- zips `extension/` into `tallshot-1.2.3.zip`
+- publishes a GitHub Release with the zip attached
+
+**Run workflow** on the Actions tab does a trial run that builds the zip as an artifact and publishes nothing.
+
+There is no Chrome Web Store listing. Chrome won't install a `.crx` from outside the store, so releases are zips that you load unpacked.
+
+The private key behind the pinned ID is at `~/Extensions/keys/tallshot.pem`, outside the repo. Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Tallshot ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
