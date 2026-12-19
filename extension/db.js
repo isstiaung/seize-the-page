@@ -2,6 +2,8 @@
 // and the extension pages. Nothing is uploaded anywhere. Captures stay until
 // you delete them (from the result tab or the All screenshots page).
 
+// Named for the app's old name, Tallshot. Never rename it: a new name would
+// start an empty library and hide every saved screenshot.
 const DB_NAME = 'tallshot';
 const STORE = 'captures';
 

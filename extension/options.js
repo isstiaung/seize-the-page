@@ -77,8 +77,8 @@ function updatePreview() {
 async function updatePermission() {
   const has = (hasDownloads = await hasDownloadsPermission());
   $('perm-status').textContent = has
-    ? 'Tallshot can save into a folder, show Save As, and download automatically.'
-    : 'Files are saved to your Downloads folder by the browser. To pick a folder, always show Save As, or download automatically, allow Tallshot to manage downloads.';
+    ? 'Seize the Page can save into a folder, show Save As, and download automatically.'
+    : 'Files are saved to your Downloads folder by the browser. To pick a folder, always show Save As, or download automatically, allow Seize the Page to manage downloads.';
   $('perm-toggle').textContent = has ? 'Remove permission' : 'Allow';
   for (const row of document.querySelectorAll('.needs-downloads')) row.classList.toggle('disabled', !has);
 }

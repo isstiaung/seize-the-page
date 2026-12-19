@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'tallshot-e2e-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'seize-the-page-e2e-'));
 const OUT = process.env.OUT_DIR || path.join(TMP, 'out');
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -89,7 +89,7 @@ const ctx = await chromium.launchPersistentContext(path.join(TMP, 'profile'), {
   // GPU processes on the same Mac. Software rendering gives the same pixels.
   args: ['--disable-gpu', '--use-angle=swiftshader', '--force-device-scale-factor=2', '--window-size=1200,900', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
-await ctx.route('http://tallshot.test/**', (route) => {
+await ctx.route('http://seize.test/**', (route) => {
   const u = new URL(route.request().url());
   route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : u.pathname === '/feed' ? feedPage : extraPages[u.pathname] || windowPage });
 });
@@ -102,7 +102,7 @@ const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
 
 async function run(urlPath) {
   const page = await ctx.newPage();
-  const url = 'http://tallshot.test' + urlPath;
+  const url = 'http://seize.test' + urlPath;
   await page.goto(url);
   await page.evaluate(() => window.scrollTo(0, 333));
   await page.bringToFront();
@@ -177,7 +177,7 @@ async function run(urlPath) {
 { // result page renders
   const page = await ctx.newPage();
   const extId = new URL(sw.url()).host;
-  const id = (await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://tallshot.test/' }); return null; }), null);
+  const id = (await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://seize.test/' }); return null; }), null);
   await page.goto(`chrome-extension://${extId}/capture.html?error=${encodeURIComponent('Test error')}`);
   check((await page.textContent('#notice')) === 'Test error', 'error page shows message');
 }
@@ -185,9 +185,9 @@ async function run(urlPath) {
 { // result page with a real capture + downloads in each format and paper size
   for (const pg of ctx.pages()) await pg.close();
   const p = await ctx.newPage();
-  await p.goto('http://tallshot.test/');
+  await p.goto('http://seize.test/');
   await p.bringToFront();
-  const res = await sw.evaluate((u) => self.__test(u), 'http://tallshot.test/');
+  const res = await sw.evaluate((u) => self.__test(u), 'http://seize.test/');
   const l = res.links.find((x) => x.href === 'https://example.com/linked');
   check(l && Math.abs(l.y - 2500) < 1 && Math.abs(l.x - 10) < 1, `link recorded at its page position (${JSON.stringify(l)})`);
   const extId = new URL(sw.url()).host;
@@ -204,7 +204,7 @@ async function run(urlPath) {
     return file;
   };
   const png = await grab('download', 'dl');
-  check(/^screencapture-tallshot-test-\d{4}-\d\d-\d\d-\d\d_\d\d_\d\d\.png$/.test(png.split('/').pop().slice(3)), `default file name: ${png.split('/').pop().slice(3)}`);
+  check(/^screencapture-seize-test-\d{4}-\d\d-\d\d-\d\d_\d\d_\d\d\.png$/.test(png.split('/').pop().slice(3)), `default file name: ${png.split('/').pop().slice(3)}`);
   check(fs.readFileSync(png).subarray(1, 4).toString() === 'PNG', 'primary download is PNG');
   const jpg = await grab('alt', 'alt');
   check(fs.readFileSync(jpg)[0] === 0xff && jpg.endsWith('.jpg'), 'alt download is JPG');
@@ -219,9 +219,9 @@ async function run(urlPath) {
   }
   // copy: multi-part capture copies as one image scaled under 25 MP
   const p2 = await ctx.newPage();
-  await p2.goto('http://tallshot.test/long');
+  await p2.goto('http://seize.test/long');
   await p2.bringToFront();
-  const long = await sw.evaluate((u) => self.__test(u), 'http://tallshot.test/long');
+  const long = await sw.evaluate((u) => self.__test(u), 'http://seize.test/long');
   const cp = await ctx.newPage();
   await cp.goto(`chrome-extension://${extId}/capture.html?id=${long.id}`);
   await cp.bringToFront();
@@ -272,11 +272,11 @@ async function run(urlPath) {
 { // pressing the button again stops the capture and keeps what was captured
   for (const pg of ctx.pages()) await pg.close();
   const page = await ctx.newPage();
-  await page.goto('http://tallshot.test/long');
+  await page.goto('http://seize.test/long');
   await page.bringToFront();
-  await sw.evaluate((u) => { self.__pending = self.__test(u); self.__pending.catch(() => {}); }, 'http://tallshot.test/long');
+  await sw.evaluate((u) => { self.__pending = self.__test(u); self.__pending.catch(() => {}); }, 'http://seize.test/long');
   await new Promise((r) => setTimeout(r, 2500));
-  await sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); chrome.action.onClicked.dispatch(tab); }, 'http://tallshot.test/long');
+  await sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u }); chrome.action.onClicked.dispatch(tab); }, 'http://seize.test/long');
   const res = await sw.evaluate(() => self.__pending);
   const h = res.height / res.scale;
   check(res.stopReason === 'stopped' && h > 0 && h < 30000, `second press stops and keeps a partial capture (${h} css px of 30000)`);

@@ -11,7 +11,7 @@ const CSS_PX_TO_PT = 0.75;
 const COPY_MAX_PIXELS = 25_000_000;
 const CANVAS_MAX_SIDE = 32_000;
 
-// Every canvas Tallshot draws on is kept in ordinary memory rather than on the
+// Every canvas Seize the Page draws on is kept in ordinary memory rather than on the
 // graphics card. The images are huge (up to 64 megapixels), and building them
 // on the GPU was linked to browser GPU-process crashes. The option only takes
 // effect on a canvas's first getContext call, so always go through this.

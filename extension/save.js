@@ -11,7 +11,7 @@ export function hasDownloadsPermission() {
 export async function saveFiles(files, settings, { saveAs = settings.saveAs } = {}) {
   const canUseApi = await hasDownloadsPermission();
   if (!canUseApi) {
-    if (typeof document === 'undefined') throw new Error('Auto-download needs the Downloads permission. Turn it on in Tallshot options.');
+    if (typeof document === 'undefined') throw new Error('Auto-download needs the Downloads permission. Turn it on in Seize the Page options.');
     for (const [i, f] of files.entries()) {
       // Spread them out so Chrome treats them as separate downloads.
       if (i) await new Promise((r) => setTimeout(r, 300));

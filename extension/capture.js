@@ -170,7 +170,7 @@ function showError(message, code) {
   if (code === 'file') {
     const button = document.createElement('button');
     button.className = 'primary';
-    button.textContent = 'Open Tallshot settings';
+    button.textContent = 'Open Seize the Page settings';
     button.addEventListener('click', () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }));
     const hint = document.createElement('p');
     hint.className = 'hint';
