@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tallshot options</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="options.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="meta">
+      <h1>Tallshot options</h1>
+      <p>Changes save as you make them.</p>
+    </div>
+    <div class="actions">
+      <a class="button" href="files.html">All screenshots</a>
+    </div>
+  </header>
+
+  <main class="form">
+    <section>
+      <h2>Capture</h2>
+      <div class="row">
+        <div class="label">Keyboard shortcut</div>
+        <div class="control">
+          <span id="shortcut" class="kbd">Not set</span>
+          <button type="button" id="edit-shortcut">Change…</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="label" id="format-label">Image format</div>
+        <div class="control" role="radiogroup" aria-labelledby="format-label">
+          <label><input type="radio" name="format" value="png"> PNG <span class="hint">lossless, larger</span></label>
+          <label><input type="radio" name="format" value="jpg"> JPG <span class="hint">smaller files</span></label>
+        </div>
+      </div>
+      <div class="row">
+        <label class="label" for="fitCopy">Copy</label>
+        <div class="control">
+          <label><input type="checkbox" id="fitCopy" name="fitCopy"> Shrink copied images to fit Google Docs and Slides limits (25 megapixels)</label>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>PDF</h2>
+      <div class="row">
+        <label class="label" for="paper">Page size</label>
+        <div class="control">
+          <select id="paper" name="paper">
+            <option value="full">Full image on one page</option>
+            <option value="letter">US Letter (portrait)</option>
+            <option value="letter-landscape">US Letter (landscape)</option>
+            <option value="legal">US Legal (portrait)</option>
+            <option value="legal-landscape">US Legal (landscape)</option>
+            <option value="a4">A4 (portrait)</option>
+            <option value="a4-landscape">A4 (landscape)</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div class="label">Extras</div>
+        <div class="control stack">
+          <label><input type="checkbox" name="pdfStamp"> Print the page URL and capture time at the top of each page</label>
+          <label><input type="checkbox" name="pdfLinks"> Keep links clickable</label>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Downloads</h2>
+      <div class="row">
+        <label class="label" for="filename">File name</label>
+        <div class="control stack">
+          <input type="text" id="filename" name="filename" spellcheck="false" autocomplete="off">
+          <p class="hint">Example: <code id="filename-preview"></code></p>
+          <p class="hint">Tokens: <code>{url}</code> <code>{domain}</code> <code>{path}</code> <code>{title}</code> <code>{date:yyyy-MM-dd-HH_mm_ss}</code>. Date letters: yyyy yy MM M dd d HH H hh h mm ss a; put other text in 'single quotes'.</p>
+        </div>
+      </div>
+      <div class="row">
+        <div class="label">Permission</div>
+        <div class="control stack">
+          <p id="perm-status" class="hint"></p>
+          <div><button type="button" id="perm-toggle"></button></div>
+        </div>
+      </div>
+      <div class="row needs-downloads">
+        <label class="label" for="directory">Folder</label>
+        <div class="control stack">
+          <div class="prefix"><span>Downloads/</span><input type="text" id="directory" name="directory" placeholder="(top level)" spellcheck="false" autocomplete="off"></div>
+        </div>
+      </div>
+      <div class="row needs-downloads">
+        <div class="label">Saving</div>
+        <div class="control stack">
+          <label><input type="checkbox" name="saveAs"> Ask where to save each file</label>
+          <label><input type="checkbox" name="autoDownload"> Download right after capturing, without opening the result tab</label>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

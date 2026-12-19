@@ -1,21 +1,23 @@
 import { getCapture, deleteCapture } from './db.js';
-import { buildPdf } from './pdf.js';
+import { getSettings } from './settings.js';
+import { exportImages, exportPdf, exportClipboard } from './export.js';
+import { saveFiles } from './save.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-// PDF pages can be at most 14400pt tall; at 0.75pt per CSS px that is 19200px.
-const PDF_MAX_CSS_HEIGHT = 19200;
 
 let capture;
+let settings;
 
 init();
 
 async function init() {
+  settings = await getSettings();
   const error = params.get('error');
-  if (error) return showError(error);
+  if (error) return showError(error, params.get('code'));
 
   capture = await getCapture(params.get('id')).catch(() => null);
-  if (!capture) return showError('This capture is gone. Tallshot keeps your 15 most recent screenshots.');
+  if (!capture) return showError('This screenshot was deleted.', 'missing');
 
   const host = hostOf(capture.url);
   document.title = `Screenshot · ${capture.title || host}`;
@@ -26,77 +28,92 @@ async function init() {
   link.textContent = host;
   link.target = '_blank';
   link.rel = 'noreferrer';
-  sub.append(link, ` · ${capture.width} × ${capture.height} px · ${new Date(capture.createdAt).toLocaleString()}`);
+  const cssW = Math.round(capture.width / capture.scale);
+  const cssH = Math.round(capture.height / capture.scale);
+  sub.append(link, ` · ${cssW} × ${cssH} · ${new Date(capture.createdAt).toLocaleString()}`);
 
   const notes = [];
-  if (capture.parts.length > 1) notes.push(`This page is very tall, so it was saved as ${capture.parts.length} images stacked top to bottom. Each download includes all of them.`);
-  if (capture.truncated) notes.push('The page kept growing as it scrolled (infinite scroll), so the capture stops partway down.');
+  if (capture.visibleOnly) notes.push('Chrome does not let extensions scroll this page, so only the visible part was captured.');
+  if (capture.parts.length > 1) notes.push(`This page is very tall, so it was saved as ${capture.parts.length} images stacked top to bottom. Downloads include all of them.`);
+  if (capture.truncated) notes.push('The page kept loading more as it scrolled, so the capture stopped after 250 screens.');
   if (notes.length) {
     $('notice').textContent = notes.join(' ');
     $('notice').hidden = false;
   }
 
+  const fmt = settings.format === 'jpg' ? 'JPG' : 'PNG';
+  document.querySelector('[data-action=download]').textContent = `Download ${fmt}`;
+  document.querySelector('[data-action=alt]').textContent = fmt === 'PNG' ? 'JPG' : 'PNG';
+
   for (const blob of capture.parts) {
     const img = new Image();
     img.src = URL.createObjectURL(blob);
-    img.alt = capture.parts.length > 1 ? 'Part of the page screenshot' : 'Full page screenshot';
+    img.alt = capture.parts.length > 1 ? 'Part of the page screenshot' : 'Page screenshot';
     img.addEventListener('click', toggleZoom);
     $('stage').append(img);
   }
-  $('actions').hidden = false;
+  $('capture-actions').hidden = false;
 }
 
 const actions = {
-  async png() {
-    capture.parts.forEach((blob, i) => download(blob, fileName('png', i)));
-  },
-  async jpg() {
-    for (let i = 0; i < capture.parts.length; i++) {
-      download(await toJpeg(capture.parts[i]), fileName('jpg', i));
-    }
-  },
-  async pdf() {
-    const pages = [];
-    const sliceHeight = Math.floor(PDF_MAX_CSS_HEIGHT * capture.scale);
-    for (const blob of capture.parts) {
-      const bitmap = await createImageBitmap(blob);
-      for (let top = 0; top < bitmap.height; top += sliceHeight) {
-        const h = Math.min(sliceHeight, bitmap.height - top);
-        const jpeg = new Uint8Array(await (await toJpeg(bitmap, top, h)).arrayBuffer());
-        pages.push({
-          jpeg,
-          pxWidth: bitmap.width,
-          pxHeight: h,
-          ptWidth: (bitmap.width / capture.scale) * 0.75,
-          ptHeight: (h / capture.scale) * 0.75,
-        });
-      }
-      bitmap.close();
-    }
-    download(buildPdf(pages), fileName('pdf'));
-  },
+  download: () => save(() => exportImages(capture, settings)),
+  alt: () => save(() => exportImages(capture, settings, settings.format === 'jpg' ? 'png' : 'jpg')),
+  pdf: () => save(async () => [await exportPdf(capture, settings)]),
   async copy() {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': capture.parts[0] })]);
-    toast(capture.parts.length > 1 ? 'Copied the first part. Use Download to get all of it.' : 'Copied to clipboard');
+    const { blob, partial, scaled } = await exportClipboard(capture, settings.fitCopy);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    toast(partial ? 'Copied the first image. Use Download to get all of it.' : scaled ? 'Copied (scaled down to fit Google Docs limits)' : 'Copied to clipboard');
   },
   zoom: toggleZoom,
   async delete() {
     await deleteCapture(capture.id);
     window.close();
+    // window.close() is ignored when the tab has history; show the gap instead.
+    showError('This screenshot was deleted.', 'missing');
+    $('stage').replaceChildren();
+    $('capture-actions').hidden = true;
   },
 };
 
-$('actions').addEventListener('click', async (e) => {
-  const button = e.target.closest('button[data-action]');
-  if (!button) return;
-  button.disabled = true;
+async function save(makeFiles, opts) {
+  const files = await makeFiles();
+  await saveFiles(files, settings, opts);
+}
+
+async function run(action, button) {
+  if (!capture || !actions[action]) return;
+  if (button) button.disabled = true;
+  document.body.classList.add('busy');
   try {
-    await actions[button.dataset.action]();
+    await actions[action]();
   } catch (err) {
     console.error(err);
-    toast(`Couldn't ${button.textContent.toLowerCase()}: ${err.message}`);
+    toast(`Couldn't finish: ${err.message}`);
   } finally {
-    button.disabled = false;
+    if (button) button.disabled = false;
+    document.body.classList.remove('busy');
+  }
+}
+
+document.querySelector('.bar').addEventListener('click', (e) => {
+  const button = e.target.closest('button[data-action]');
+  if (button) run(button.dataset.action, button);
+});
+
+// ⌘/Ctrl+S downloads, ⇧⌘/Ctrl+S asks where to save, ⌘/Ctrl+C copies.
+document.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !capture) return;
+  const key = e.key.toLowerCase();
+  if (key === 's') {
+    e.preventDefault();
+    if (e.shiftKey) {
+      save(() => exportImages(capture, settings), { saveAs: true }).catch((err) => toast(`Couldn't finish: ${err.message}`));
+    } else {
+      run('download');
+    }
+  } else if (key === 'c' && !e.shiftKey && !String(getSelection())) {
+    e.preventDefault();
+    run('copy');
   }
 });
 
@@ -109,35 +126,6 @@ function toggleZoom() {
   }
 }
 
-async function toJpeg(source, top = 0, height) {
-  const bitmap = source instanceof Blob ? await createImageBitmap(source) : source;
-  const h = height ?? bitmap.height;
-  const canvas = new OffscreenCanvas(bitmap.width, h);
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, h);
-  ctx.drawImage(bitmap, 0, top, bitmap.width, h, 0, 0, bitmap.width, h);
-  if (source instanceof Blob) bitmap.close();
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
-}
-
-function download(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
-function fileName(ext, partIndex) {
-  const d = new Date(capture.createdAt);
-  const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const part = partIndex !== undefined && capture.parts.length > 1 ? `-part${partIndex + 1}` : '';
-  return `screenshot-${hostOf(capture.url).replace(/[^a-z0-9.-]/gi, '_')}-${stamp}${part}.${ext}`;
-}
-
 function hostOf(url) {
   try {
     return new URL(url).hostname || url;
@@ -146,12 +134,23 @@ function hostOf(url) {
   }
 }
 
-function showError(message) {
-  document.title = 'Capture failed';
-  $('title').textContent = 'Capture failed';
-  $('notice').textContent = message;
-  $('notice').classList.add('error');
-  $('notice').hidden = false;
+function showError(message, code) {
+  document.title = code === 'missing' ? 'Screenshot deleted' : 'Capture failed';
+  $('title').textContent = document.title;
+  const notice = $('notice');
+  notice.replaceChildren(message);
+  notice.classList.add('error');
+  notice.hidden = false;
+  if (code === 'file') {
+    const button = document.createElement('button');
+    button.className = 'primary';
+    button.textContent = 'Open Tallshot settings';
+    button.addEventListener('click', () => chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }));
+    const hint = document.createElement('p');
+    hint.className = 'hint';
+    hint.textContent = 'Turn on "Allow access to file URLs", then reload the file and capture again.';
+    notice.append(hint, button);
+  }
 }
 
 let toastTimer;
