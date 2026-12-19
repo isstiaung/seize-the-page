@@ -10,17 +10,29 @@ const MIN_CAPTURE_GAP_MS = 550;
 // 32k px a side, and smaller pieces keep memory use reasonable.
 const MAX_PART_PIXELS = 64_000_000;
 const MAX_PART_HEIGHT = 32_000;
-// Stop endless-scroll pages from capturing forever.
-const MAX_FRAMES = 250;
+// Infinite scroll: the "load at most N more screens" option counts only
+// screens past the page's original bottom, kept within these bounds. Ordinary
+// long pages are captured in full, up to a hard cap for safety.
+const MORE_SCREENS_MIN = 1;
+const MORE_SCREENS_MAX = 500;
+const HARD_MAX_FRAMES = 1000;
 const MAX_LINKS = 5000;
 const EXTENSION_ORIGIN = chrome.runtime.getURL('');
 
-const busyTabs = new Set();
+// Captures in progress, by tab id. A second press on the same tab stops the
+// capture and keeps what has been captured so far.
+const running = new Map();
+const DEFAULT_TITLE = chrome.runtime.getManifest().action.default_title;
 
 chrome.action.onClicked.addListener(async (tab) => {
-  // A second press while capturing, or a press on Tallshot's own result tab.
-  if (busyTabs.has(tab.id) || tab.url?.startsWith(EXTENSION_ORIGIN)) return;
-  busyTabs.add(tab.id);
+  const current = running.get(tab.id);
+  if (current) {
+    current.stop = true;
+    chrome.action.setTitle({ tabId: tab.id, title: 'Stopping…' }).catch(() => {});
+    return;
+  }
+  // Nothing to capture on Tallshot's own pages.
+  if (tab.url?.startsWith(EXTENSION_ORIGIN)) return;
   try {
     const record = await captureTab(tab);
     if (await autoDownload(record)) {
@@ -38,7 +50,6 @@ chrome.action.onClicked.addListener(async (tab) => {
     const stillActive = now.active;
     await openResult(tab, `error=${encodeURIComponent(text)}&code=${code}`, stillActive).catch(() => {});
   } finally {
-    busyTabs.delete(tab.id);
     if (!(await chrome.action.getBadgeText({ tabId: tab.id }).catch(() => '')).startsWith('✓')) {
       await chrome.action.setBadgeText({ tabId: tab.id, text: '' }).catch(() => {});
     }
@@ -62,7 +73,22 @@ chrome.contextMenus.onClicked.addListener((info) => {
 
 async function captureTab(tab) {
   const tabId = tab.id;
+  if (running.has(tabId)) throw new Error('BUSY');
+  const control = { stop: false };
+  running.set(tabId, control);
+  try {
+    return await runCapture(tab, control);
+  } finally {
+    running.delete(tabId);
+    chrome.action.setTitle({ tabId, title: DEFAULT_TITLE }).catch(() => {});
+  }
+}
+
+async function runCapture(tab, control) {
+  const tabId = tab.id;
   const token = crypto.randomUUID();
+  const settings = await getSettings();
+  const maxScreens = Math.min(MORE_SCREENS_MAX, Math.max(MORE_SCREENS_MIN, Math.round(Number(settings.maxScreens)) || 10));
   const exec = async (func, args = []) => {
     const [res] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
     return res?.result;
@@ -70,6 +96,7 @@ async function captureTab(tab) {
 
   await chrome.action.setBadgeBackgroundColor({ tabId, color: '#1d4ed8' });
   await chrome.action.setBadgeText({ tabId, text: '0%' });
+  await chrome.action.setTitle({ tabId, title: 'Capturing… click again to stop and keep what is captured so far' });
 
   let info;
   try {
@@ -90,7 +117,8 @@ async function captureTab(tab) {
     const links = [];
     let drawnBottom = 0; // device px written so far
     let frames = 0;
-    let truncated = false;
+    let stopReason = null; // 'stopped' (pressed again) or 'limit' (screen limit reached)
+    let extraScreens = 0; // screens past the page's original bottom (newly loaded content)
     let thumb = null;
 
     const finishPart = async (part) => {
@@ -108,6 +136,10 @@ async function captureTab(tab) {
     };
 
     for (;;) {
+      if (control.stop && frames > 0) {
+        stopReason = 'stopped';
+        break;
+      }
       const step = await exec(pageStep, [token]);
       if (!step || step.token !== token) throw new Error('PAGE_CHANGED');
       if (!Number.isFinite(step.offset)) break; // the page can't scroll any further
@@ -161,8 +193,9 @@ async function captureTab(tab) {
       await chrome.action.setBadgeText({ tabId, text: `${pct}%` });
 
       if (step.done) break;
-      if (frames >= MAX_FRAMES) {
-        truncated = true;
+      if (step.offset + crop.height > info.total + 1) extraScreens++;
+      if (extraScreens >= maxScreens || frames >= HARD_MAX_FRAMES) {
+        stopReason = 'limit';
         break;
       }
     }
@@ -177,7 +210,9 @@ async function captureTab(tab) {
       width,
       height: drawnBottom,
       scale,
-      truncated,
+      truncated: !!stopReason,
+      stopReason,
+      maxScreens,
       visibleOnly: false,
       parts: blobs,
       partHeights,
@@ -226,7 +261,8 @@ async function captureVisibleOnly(tab, originalError) {
 }
 
 // One shared throttle for every capture, so two captures in different
-// windows don't trip Chrome's quota; retries once if it does trip.
+// windows don't trip Chrome's quota. Retries a couple of times if it does
+// trip, or if Chrome fails to read the frame back (an occasional GPU hiccup).
 let nextSlot = 0;
 async function captureVisible(windowId) {
   for (let attempt = 0; ; attempt++) {
@@ -237,7 +273,7 @@ async function captureVisible(windowId) {
     try {
       return await chrome.tabs.captureVisibleTab(windowId, { format: 'png' });
     } catch (err) {
-      if (attempt === 0 && /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND/.test(String(err?.message))) {
+      if (attempt < 2 && /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|readback failed/i.test(String(err?.message))) {
         await sleep(1000);
         continue;
       }

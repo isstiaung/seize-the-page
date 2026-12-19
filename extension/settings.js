@@ -11,6 +11,7 @@ export const DEFAULTS = {
   saveAs: false, // always show the Save As dialog (needs the downloads permission)
   autoDownload: false, // skip the result tab and save straight away (needs the downloads permission)
   fitCopy: true, // shrink copied images to 25 megapixels so Google Docs and Slides accept them
+  maxScreens: 10, // infinite scroll: screens to capture past the page's original bottom
 };
 
 // PDF page sizes in points (1/72 in), portrait.
