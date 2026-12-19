@@ -63,15 +63,35 @@ const feedPage = `<!doctype html><html><head><style>body{margin:0}.b{height:200p
 ${Array.from({length:20},(_,i)=>`<div class=b style="background:${rgb(bandColor(i))}"></div>`).join('')}</div>
 <script>let n=20;addEventListener('scroll',()=>{if(scrollY+innerHeight>document.documentElement.scrollHeight-300){for(let k=0;k<5;k++){const d=document.createElement('div');d.className='b';d.style.background='rgb('+[(n*53)%200+30,(n*97)%200+30,(n*151)%200+30]+')';feed.append(d);n++;}}})</script></body></html>`;
 
+// Pages from the adversarial reviews: each once broke the stitching.
+const band = (i, h = 100) => `<div style="height:${h}px;background:${rgb(bandColor(i))}"></div>`;
+const extraPages = {
+  // A fixed nav that sits under a promo bar, then snaps to top:0 once scrolled.
+  '/shift-nav': `<!doctype html><style>body{margin:0;padding-top:100px}#promo{position:absolute;top:0;left:0;right:0;height:40px;background:#0a0}
+    #nav{position:fixed;top:40px;left:0;right:0;height:60px;background:#f00}#nav.s{top:0}</style>
+    <div id=promo></div><div id=nav></div>${Array.from({ length: 40 }, (_, i) => band(i)).join('')}
+    <script>addEventListener('scroll',()=>nav.classList.toggle('s',scrollY>40))</script>`,
+  // A 700px parallax section whose picture moves at 60% of the scroll speed.
+  '/parallax': `<!doctype html><style>body{margin:0}#sec{position:relative;height:700px;overflow:hidden}#pic{position:absolute;left:0;right:0;top:-300px;height:1300px;background:linear-gradient(#400,#f00)}</style>
+    ${Array.from({ length: 10 }, (_, i) => band(i)).join('')}<div id=sec><div id=pic></div></div>${Array.from({ length: 30 }, (_, i) => band(10 + i)).join('')}
+    <script>addEventListener('scroll',()=>{const t=sec.getBoundingClientRect().top;pic.style.transform='translateY('+(-t*0.4)+'px)'})</script>`,
+  // A chat-style scroller (column-reverse): scrollTop runs negative.
+  '/chat': `<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}#s{height:100%;overflow:auto;display:flex;flex-direction:column-reverse}</style>
+    <div id=s><div>${Array.from({ length: 40 }, (_, i) => band(i)).join('')}</div></div>`,
+};
+
 const ctx = await chromium.launchPersistentContext(path.join(TMP, 'profile'), {
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chromium' }),
   headless: true,
   viewport: null,
-  args: ['--force-device-scale-factor=2', '--window-size=1200,900', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
+  // Keep the test browser off the real GPU: big test captures in a GPU-backed
+  // headless Chrome can use up macOS's GPU memory and crash other browsers'
+  // GPU processes on the same Mac. Software rendering gives the same pixels.
+  args: ['--disable-gpu', '--use-angle=swiftshader', '--force-device-scale-factor=2', '--window-size=1200,900', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
 });
 await ctx.route('http://tallshot.test/**', (route) => {
   const u = new URL(route.request().url());
-  route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : u.pathname === '/feed' ? feedPage : windowPage });
+  route.fulfill({ contentType: 'text/html', body: u.pathname === '/inner' ? innerPage : u.pathname === '/long' ? longPage : u.pathname === '/feed' ? feedPage : extraPages[u.pathname] || windowPage });
 });
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
@@ -262,6 +282,30 @@ async function run(urlPath) {
   check(res.stopReason === 'stopped' && h > 0 && h < 30000, `second press stops and keeps a partial capture (${h} css px of 30000)`);
   const restored = await page.evaluate(() => document.documentElement.getAttribute('style'));
   check(!restored, 'page styles restored after stopping');
+}
+
+{ // pages that once broke the stitching
+  for (const pg of ctx.pages()) await pg.close();
+  const bandsAt = (px, s, list) => list.every(([i, y]) => near(px(600, Math.round(y * s)), bandColor(i)));
+  {
+    const { res, px } = await run('/shift-nav');
+    const s = res.scale;
+    let red = 0;
+    for (let y = 0; y < res.height; y += 2) if (near(px(600, y), [255, 0, 0])) red += 2;
+    check(Math.abs(red / s - 60) <= 2, `a fixed nav that shifts on scroll appears once (${red / s} css px of red)`);
+    check(bandsAt(px, s, Array.from({ length: 40 }, (_, i) => [i, 100 + i * 100 + 50])), 'shift-nav page bands in place');
+  }
+  {
+    const { res, px } = await run('/parallax');
+    const s = res.scale;
+    const list = [...Array.from({ length: 10 }, (_, i) => [i, i * 100 + 50]), ...Array.from({ length: 30 }, (_, i) => [10 + i, 1700 + i * 100 + 50])];
+    check(res.height / s === 4700 && bandsAt(px, s, list), `parallax section loses nothing (${res.height / s} css px of 4700)`);
+  }
+  {
+    const { res, px } = await run('/chat');
+    const s = res.scale;
+    check(res.height / s === 4000 && bandsAt(px, s, Array.from({ length: 40 }, (_, i) => [i, i * 100 + 50])), `chat-style scroller captured in full (${res.height / s} css px of 4000)`);
+  }
 }
 
 await ctx.close();

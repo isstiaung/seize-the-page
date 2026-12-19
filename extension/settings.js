@@ -61,7 +61,8 @@ export function formatFilename(template, capture, ext, partIndex, partCount) {
     if (key === 'date') return formatDate(date, arg || 'yyyy-MM-dd-HH_mm_ss');
     return key in values ? values[key] : whole;
   });
-  name = sanitizeSegment(name).slice(0, 180) || 'screencapture';
+  // Slice by characters, not UTF-16 units, so an emoji is never cut in half.
+  name = sanitizeSegment([...sanitizeSegment(name)].slice(0, 180).join('')) || 'screencapture';
   const part = partCount > 1 && partIndex !== undefined ? `-${partIndex + 1}` : '';
   return `${name}${part}.${ext}`;
 }
@@ -93,13 +94,19 @@ export function formatDate(d, format) {
 export function sanitizeDirectory(dir) {
   return String(dir || '')
     .split(/[\\/]+/)
-    .map((s) => sanitizeSegment(s).replace(/^\.+$/, ''))
+    .map((s) => sanitizeSegment(s).replace(/^\.+$/, '').replace(/\.(lnk|local|scf|url|exe|bat|cmd|com|pif)$/i, '_$1'))
     .filter(Boolean)
     .join('/');
 }
 
+// Makes one path segment acceptable to chrome.downloads on every OS:
+// no control or invisible formatting characters (zero-width joiners, bidi
+// marks, BOM), no reserved punctuation, no leading or trailing dots and
+// spaces, and no Windows device names (CON, NUL, COM1…).
 function sanitizeSegment(s) {
-  return String(s)
-    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*~]+/g, '_')
+  const cleaned = String(s)
+    .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}\u2028\u2029]+/gu, '')
+    .replace(/[<>:"/\\|?*~]+/g, '_')
     .replace(/^[\s.]+|[\s.]+$/g, '');
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned;
 }
