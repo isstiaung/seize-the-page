@@ -102,4 +102,4 @@ The tag starts `.github/workflows/release.yml`. It:
 
 There is no Chrome Web Store listing. Chrome won't install a `.crx` from outside the store, so releases are zips that you load unpacked.
 
-The private key behind the pinned ID is at `~/Extensions/keys/tallshot.pem`, outside the repo. Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Tallshot ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
+The private key behind the pinned ID is at `~/.config/tallshot/tallshot.pem`, outside the repo. Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Tallshot ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
