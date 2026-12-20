@@ -13,7 +13,8 @@
     "contextMenus"
   ],
   "optional_permissions": [
-    "downloads"
+    "downloads",
+    "debugger"
   ],
   "incognito": "split",
   "background": {
@@ -45,6 +46,15 @@
         "default": "Alt+Shift+P"
       },
       "description": "Capture the full page"
+    },
+    "capture-element": {
+      "description": "Capture an element (pick it with the mouse)"
+    },
+    "capture-delayed": {
+      "description": "Capture after a countdown"
+    },
+    "capture-phone": {
+      "description": "Capture at phone width"
     }
   }
 }

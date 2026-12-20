@@ -19,7 +19,13 @@ async function init() {
   }
   updatePreview();
   await updatePermission();
+  await updatePhone();
   await showShortcut();
+  // Sent here from "Capture at phone width" before the permission was given.
+  if (location.hash === '#phone' && !(await hasPhonePermission())) {
+    $('phone').classList.add('attention');
+    $('phone').scrollIntoView({ block: 'center' });
+  }
 }
 
 form.addEventListener('change', async (e) => {
@@ -67,6 +73,23 @@ $('perm-toggle').addEventListener('click', async () => {
   await updatePermission();
 });
 
+const hasPhonePermission = () => chrome.permissions.contains({ permissions: ['debugger'] });
+
+$('phone-toggle').addEventListener('click', async () => {
+  if (await hasPhonePermission()) await chrome.permissions.remove({ permissions: ['debugger'] });
+  else if (await chrome.permissions.request({ permissions: ['debugger'] })) toast('Phone-width captures are on. Right-click the toolbar button to use them.');
+  $('phone').classList.remove('attention');
+  await updatePhone();
+});
+
+async function updatePhone() {
+  const has = await hasPhonePermission();
+  $('phone-status').textContent = has
+    ? 'On. "Capture at phone width" lays the page out as a 393-pixel-wide phone screen. While it runs, Chrome shows a "started debugging this browser" bar; that is Chrome\'s phone emulator at work, and it goes away when the capture ends.'
+    : '"Capture at phone width" lays the page out as a phone screen, using Chrome\'s built-in phone emulator. Chrome lists that as "debugger" access and asks you to allow it once.';
+  $('phone-toggle').textContent = has ? 'Turn off' : 'Allow';
+}
+
 $('edit-shortcut').addEventListener('click', () => chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }));
 
 function updatePreview() {
@@ -85,8 +108,18 @@ async function updatePermission() {
 
 async function showShortcut() {
   const commands = await chrome.commands.getAll();
-  const action = commands.find((c) => c.name === '_execute_action');
-  $('shortcut').textContent = action?.shortcut || 'Not set';
+  const names = { _execute_action: 'Capture the whole page', 'capture-element': 'Capture an element', 'capture-delayed': 'Capture after a countdown', 'capture-phone': 'Capture at phone width' };
+  const list = $('shortcuts');
+  list.replaceChildren();
+  for (const [name, label] of Object.entries(names)) {
+    const c = commands.find((x) => x.name === name);
+    const row = document.createElement('div');
+    const key = document.createElement('span');
+    key.className = 'kbd';
+    key.textContent = c?.shortcut || 'Not set';
+    row.append(key, ` ${label}`);
+    list.append(row);
+  }
 }
 
 let toastTimer;

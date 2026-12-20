@@ -9,7 +9,84 @@
 // image stays continuous even when the layout shifts while scrolling
 // (shrinking headers, lazy content, scroll anchoring, scroll snapping).
 
-export function pagePrepare(token) {
+// Lets you pick part of the page to capture: hover to outline an element,
+// click to choose it, arrow keys to widen or narrow, Esc to cancel. Resolves
+// true once picked (the element waits in window.__seizePick for pagePrepare).
+export function pagePick() {
+  window.__seizePickCancel?.();
+  return new Promise((resolve) => {
+    const host = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+    const shadow = host.attachShadow({ mode: 'closed' });
+    shadow.innerHTML = `<style>
+      .box{position:fixed;border:2px solid #4f7cff;background:rgb(79 124 255/.14);border-radius:3px;box-sizing:border-box;transition:all 70ms ease-out}
+      .tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#16181d;color:#fff;font:13px/1.3 system-ui,-apple-system,sans-serif;padding:9px 13px;border-radius:9px;box-shadow:0 6px 20px rgb(0 0 0/.3);white-space:nowrap}
+      kbd{font:inherit;font-weight:600;background:rgb(255 255 255/.14);border-radius:4px;padding:0 5px}
+    </style><div class="box" hidden></div>
+    <div class="tip">Click the part to capture · <kbd>↑</kbd> bigger · <kbd>↓</kbd> smaller · <kbd>Esc</kbd> cancel</div>`;
+    document.documentElement.append(host);
+    const box = shadow.querySelector('.box');
+    let current = null;
+    const narrower = [];
+    const show = (el) => {
+      current = el;
+      const r = el.getBoundingClientRect();
+      box.hidden = false;
+      Object.assign(box.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    };
+    const block = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    };
+    const onMove = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (!el || el === current || el === document.documentElement || narrower.includes(el)) return;
+      narrower.length = 0;
+      show(el);
+    };
+    const onClick = (e) => {
+      block(e);
+      if (e.type === 'click' && current) finish(current);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        block(e);
+        finish(null);
+      } else if (e.key === 'ArrowUp' && current?.parentElement && current.parentElement !== document.documentElement) {
+        block(e);
+        narrower.push(current);
+        show(current.parentElement);
+      } else if (e.key === 'ArrowDown' && narrower.length) {
+        block(e);
+        show(narrower.pop());
+      } else if (e.key === 'Enter' && current) {
+        block(e);
+        finish(current);
+      }
+    };
+    const onScroll = () => current && show(current);
+    const events = [['pointermove', onMove], ['click', onClick], ['mousedown', onClick], ['mouseup', onClick], ['pointerdown', onClick], ['pointerup', onClick], ['keydown', onKey], ['scroll', onScroll]];
+    for (const [type, fn] of events) addEventListener(type, fn, true);
+    const finish = (el) => {
+      for (const [type, fn] of events) removeEventListener(type, fn, true);
+      host.remove();
+      delete window.__seizePickCancel;
+      window.__seizePick = el;
+      resolve(!!el);
+    };
+    window.__seizePickCancel = () => finish(null);
+  });
+}
+
+// Cancels a picker left open (the capture was stopped or timed out).
+export function pageCancelPick() {
+  window.__seizePickCancel?.();
+}
+
+// opts.element: capture only the element chosen with pagePick.
+// opts.hideOverlays: hide cookie banners and chat widgets first.
+export function pagePrepare(token, opts = {}) {
   // A previous capture that never finished (the worker died) left styles
   // behind; put them back before reading the page.
   if (window.__seizeThePage) {
@@ -25,6 +102,9 @@ export function pagePrepare(token) {
   if (window.visualViewport && Math.abs(window.visualViewport.scale - 1) > 0.01) {
     return { error: 'PINCH_ZOOM' };
   }
+  const pick = opts.element ? window.__seizePick : null;
+  delete window.__seizePick;
+  if (opts.element && !pick?.isConnected) return { error: 'PICK_GONE' };
 
   const state = {
     token,
@@ -43,6 +123,8 @@ export function pagePrepare(token) {
     offset: 0,
     frame: -1,
     anchors: [],
+    pick,
+    pickBox: null,
     port: null,
     watchdog: 0,
   };
@@ -89,6 +171,43 @@ export function pagePrepare(token) {
   }
   setStyle(doc, 'scrollbar-width', 'none');
 
+  // Cookie banners, consent walls and chat widgets. Known tools are hidden
+  // wherever they are; anything else only when it floats over the page
+  // (fixed or sticky) and says what it is in its id, class, label or text.
+  if (opts.hideOverlays) {
+    const VENDORS = [
+      '#onetrust-consent-sdk', '#onetrust-banner-sdk', '#CybotCookiebotDialog', '#CybotCookiebotDialogBodyUnderlay',
+      '#didomi-host', '#didomi-notice', '#truste-consent-track', '#truste-consent-content', '.truste_overlay',
+      '#qc-cmp2-container', '[id^="sp_message_container"]', '.osano-cm-window', '#termly-code-snippet-support',
+      '#usercentrics-root', '#iubenda-cs-banner', '#cookie-law-info-bar', '.cky-consent-container', '#cmplz-cookiebanner-container',
+      '.fc-consent-root', '#ccc', '.cc-window', '.cc-banner', '#cookiescript_injected', '#axeptio_overlay', '#klaro',
+      '#intercom-container', '.intercom-lightweight-app', '#intercom-frame', '#drift-widget-container', '#drift-frame-controller',
+      '.crisp-client', '#hubspot-messages-iframe-container', '#launcher', '#webWidget', '#tidio-chat', '#chat-widget-container',
+      '#fc_frame', '#freshworks-container', '.olark-launch-button', '#olark-wrapper', '#tawkchat-container', '.zopim',
+      '#beacon-container', '.helpcrunch-iframe-wrapper', '#lc_chat_layout', '#livechat-compact-container',
+    ];
+    // Not "cmp": Adobe's component library prefixes ordinary headers with it.
+    const WORDS = /(^|[^a-z])(cookie|consent|gdpr|ccpa|privacy-?(banner|notice|bar)|chat-?(widget|launcher|bubble|button)|messenger-?(launcher|button)|live-?chat|newsletter-?(modal|popup))/i;
+    const hide = (el) => !el.contains(pick) && setStyle(el, 'display', 'none');
+    for (const sel of VENDORS) {
+      for (const el of document.querySelectorAll(sel)) hide(el);
+    }
+    for (const el of document.querySelectorAll('body *')) {
+      const pos = getComputedStyle(el).position;
+      if (pos !== 'fixed' && pos !== 'sticky') continue;
+      if (el.contains(pick) || pick?.contains(el)) continue;
+      const label = `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('aria-label') || ''}`;
+      const text = el.textContent.length < 2000 ? el.textContent : '';
+      const r = el.getBoundingClientRect();
+      const bar = r.height < innerHeight * 0.6 || r.width < innerWidth * 0.6;
+      // A small button parked in a bottom corner that talks about chat or help.
+      const corner = r.width <= 160 && r.height <= 160 && r.bottom > innerHeight - 200 && (r.left < 200 || r.right > innerWidth - 200);
+      if (WORDS.test(label) || (bar && /\b(cookies?|consent)\b/i.test(text) && el.querySelector('button, a, [role=button]'))) hide(el);
+      else if (corner && /chat|messag|support|help|assistant|contact/i.test(label)) hide(el);
+      else if (el.tagName === 'IFRAME' && /chat|messenger|intercom|drift|zendesk|crisp|hubspot|tawk|tidio/i.test(`${el.title} ${el.src} ${el.id}`)) hide(el);
+    }
+  }
+
   // Choose what to scroll: the window, or the inner element that holds the
   // page (mail clients, docs and chat apps, or <body> itself in older CSS).
   const vw = innerWidth;
@@ -106,7 +225,22 @@ export function pagePrepare(token) {
   const windowRange = root.scrollHeight - root.clientHeight;
   let best = null;
   let bestScore = windowRange > 2 ? vw * vh * windowRange : 0;
-  const candidates = body ? [body, ...body.querySelectorAll('*')] : [];
+  const scrollsY = (el) => {
+    if (el.scrollHeight - el.clientHeight <= 2) return false;
+    const oy = getComputedStyle(el).overflowY;
+    return oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+  };
+  // A picked element is scrolled by whatever holds it: its nearest scrolling
+  // ancestor, or else the window.
+  const pickScroller = () => {
+    for (let n = pick.parentElement; n && n !== body && n !== doc; n = n.parentElement) {
+      if (scrollsY(n)) return n;
+    }
+    if (body && body !== root && scrollsY(body) && windowRange <= 2) return body;
+    return null;
+  };
+  const candidates = pick ? [] : body ? [body, ...body.querySelectorAll('*')] : [];
+  if (pick) best = pickScroller();
   for (const el of candidates) {
     const range = el.scrollHeight - el.clientHeight;
     if (range <= 2 || range <= windowRange) continue;
@@ -175,6 +309,12 @@ export async function pageStep(token, allowMore = true) {
   state.frame++;
   const first = state.frame === 0;
   const crop = state.crop;
+  // The window can get shorter or taller mid-capture (an infobar, the
+  // downloads bar). Frames follow its current height.
+  const measureHeight = () => {
+    crop.height = state.el ? Math.min(state.el.clientHeight, innerHeight - crop.y) : innerHeight;
+  };
+  measureHeight();
   const root = document.scrollingElement || document.documentElement;
   const scroller = state.el || root;
 
@@ -228,6 +368,7 @@ export async function pageStep(token, allowMore = true) {
         changed = true;
       } else if (cs.position === 'fixed' && !state.hidden.has(el) && !state.scrolling.has(el)) {
         if (state.el && el.contains(state.el)) continue;
+        if (state.pick && (el.contains(state.pick) || state.pick.contains(el))) continue;
         const r = el.getBoundingClientRect();
         const seen = state.fixedSeen.get(el);
         if (!seen) {
@@ -315,14 +456,24 @@ export async function pageStep(token, allowMore = true) {
   };
 
   const before = getScroll();
-  const target = first ? state.minScroll : before + crop.height;
+  // An element capture starts with the element's top at the top of the frame.
+  const pickTop = () => before + (state.pick.getBoundingClientRect().top - crop.y);
+  const target = first ? (state.pick ? Math.max(state.minScroll, pickTop()) : state.minScroll) : before + crop.height;
   setScroll(target);
   await frame();
   // Run the fixed/sticky pass after the page's own scroll handlers, and
   // again if it changed anything, since hiding one thing can reveal another.
-  if (neutralize(!first)) {
+  // A normal capture keeps fixed headers in its first frame; an element
+  // capture never shows them over the element.
+  const hideFixed = !first || !!state.pick;
+  if (neutralize(hideFixed)) {
     await frame();
-    if (neutralize(!first)) await frame();
+    if (neutralize(hideFixed)) await frame();
+    // Un-sticking headers moves things; line the element up again.
+    if (first && state.pick) {
+      setScroll(getScroll() + (state.pick.getBoundingClientRect().top - crop.y));
+      await frame();
+    }
   }
   await settle();
   await sleep(60);
@@ -383,12 +534,19 @@ export async function pageStep(token, allowMore = true) {
     });
   }
 
+  measureHeight();
   state.anchors = pickAnchors();
   state.lastScrollHeight = scroller.scrollHeight;
   const maxScroll = () => state.minScroll + scroller.scrollHeight - (state.el ? state.el.clientHeight : root.clientHeight);
   let done = after >= maxScroll() - 1;
+  // Where the element sits in the image (CSS px), measured in the first frame.
+  if (first && state.pick) {
+    const r = state.pick.getBoundingClientRect();
+    state.pickBox = { x: r.left - crop.x, y: r.top - crop.y, w: r.width, h: r.height };
+  }
+  if (state.pickBox && state.offset + crop.height >= state.pickBox.y + state.pickBox.h - 0.5) done = true;
   // Feeds that only fetch when you near the bottom need a moment to load.
-  if (done && allowMore) {
+  if (done && allowMore && !state.pick) {
     const height = scroller.scrollHeight;
     for (let i = 0; i < 6 && done; i++) {
       await sleep(200);
@@ -403,6 +561,8 @@ export async function pageStep(token, allowMore = true) {
     links,
     viewportWidth: innerWidth,
     viewportHeight: innerHeight,
+    frameHeight: crop.height,
+    pickBox: state.pickBox,
   };
 }
 

@@ -273,3 +273,6 @@ input[type=number] {
   padding: 5px 8px;
 }
 input.narrow { width: 5.5em; font-variant-numeric: tabular-nums; }
+.shortcuts { display: grid; gap: 6px; }
+.shortcuts .kbd { display: inline-block; min-width: 7.5em; text-align: center; margin-right: 6px; }
+.row.attention { background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 8px; padding-left: 10px; padding-right: 10px; }

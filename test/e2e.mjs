@@ -20,19 +20,20 @@ const EXT = path.join(TMP, 'ext');
 fs.cpSync(path.join(HERE, '..', 'extension'), EXT, { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
 manifest.host_permissions = ['<all_urls>'];
+manifest.permissions.push('debugger'); // phone width, granted up front
 fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(manifest));
 fs.appendFileSync(path.join(EXT, 'background.js'), `
 import { getCapture as __get } from './db.js';
-self.__test = async (url) => {
+self.__test = async (url, opts) => {
   const [tab] = await chrome.tabs.query({ url });
-  const rec = await __get((await captureTab(tab)).id);
+  const rec = await __get((await captureTab(tab, opts)).id);
   const parts = [];
   for (const b of rec.parts) {
     const buf = new Uint8Array(await b.arrayBuffer());
     let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     parts.push(btoa(s));
   }
-  return { id: rec.id, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, stopReason: rec.stopReason, maxScreens: rec.maxScreens, links: rec.links, parts };
+  return { id: rec.id, edits: rec.edits || null, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, stopReason: rec.stopReason, maxScreens: rec.maxScreens, links: rec.links, parts };
 };
 `);
 
@@ -75,6 +76,21 @@ const extraPages = {
   '/parallax': `<!doctype html><style>body{margin:0}#sec{position:relative;height:700px;overflow:hidden}#pic{position:absolute;left:0;right:0;top:-300px;height:1300px;background:linear-gradient(#400,#f00)}</style>
     ${Array.from({ length: 10 }, (_, i) => band(i)).join('')}<div id=sec><div id=pic></div></div>${Array.from({ length: 30 }, (_, i) => band(10 + i)).join('')}
     <script>addEventListener('scroll',()=>{const t=sec.getBoundingClientRect().top;pic.style.transform='translateY('+(-t*0.4)+'px)'})</script>`,
+  // A tall element further down, under a fixed red header.
+  '/element': `<!doctype html><style>body{margin:0}header{position:fixed;top:0;left:0;right:0;height:60px;background:#f00;z-index:5}#t{margin:0 100px;width:600px}</style>
+    <header></header>${Array.from({ length: 15 }, (_, i) => band(i)).join('')}<div id=t>${Array.from({ length: 12 }, (_, i) => band(20 + i)).join('')}</div>${Array.from({ length: 15 }, (_, i) => band(40 + i)).join('')}`,
+  // Cookie banner, consent wall from a known vendor, and a chat bubble.
+  '/overlays': `<!doctype html><style>body{margin:0}
+    .cookie-banner{position:fixed;left:0;right:0;bottom:0;height:120px;background:#f0f;z-index:9}
+    #onetrust-banner-sdk{position:fixed;left:0;top:0;width:400px;height:200px;background:#0ff;z-index:9}
+    #chatbox{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:30px;background:#ff0;z-index:10}</style>
+    ${Array.from({ length: 30 }, (_, i) => band(i)).join('')}
+    <div class=cookie-banner>We use cookies <button>Accept</button></div><div id=onetrust-banner-sdk></div>
+    <div id=chatbox aria-label="Open chat"></div>`,
+  // Green at phone width, red on a desktop.
+  '/responsive': `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;background:#f00}div{height:3000px}@media (max-width:500px){body{background:#0a0}}</style><div></div>`,
+  // A menu that opens a moment after the capture is asked for.
+  '/menu': `<!doctype html><style>body{margin:0}#m{display:none;height:300px;background:#00f}</style><div id=m></div>${Array.from({ length: 10 }, (_, i) => band(i)).join('')}`,
   // A chat-style scroller (column-reverse): scrollTop runs negative.
   '/chat': `<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}#s{height:100%;overflow:auto;display:flex;flex-direction:column-reverse}</style>
     <div id=s><div>${Array.from({ length: 40 }, (_, i) => band(i)).join('')}</div></div>`,
@@ -100,14 +116,22 @@ let failures = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failures++; };
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
 
-async function run(urlPath) {
+async function run(urlPath, opts, during) {
   const page = await ctx.newPage();
   const url = 'http://seize.test' + urlPath;
   await page.goto(url);
   await page.evaluate(() => window.scrollTo(0, 333));
   await page.bringToFront();
   const t0 = Date.now();
-  const res = await sw.evaluate((u) => self.__test(u), url);
+  let res;
+  if (during) {
+    // Start the capture, act on the page while it runs, then collect it.
+    await sw.evaluate(([u, o]) => { self.__pending = self.__test(u, o); self.__pending.catch(() => {}); }, [url, opts]);
+    await during(page);
+    res = await sw.evaluate(() => self.__pending);
+  } else {
+    res = await sw.evaluate(([u, o]) => self.__test(u, o), [url, opts]);
+  }
   console.log(`${urlPath}: ${res.width}x${res.height} scale=${res.scale} parts=${res.parts.length} in ${Date.now() - t0}ms`);
   const imgs = res.parts.map((b, i) => {
     const buf = Buffer.from(b, 'base64');
@@ -118,7 +142,7 @@ async function run(urlPath) {
     for (const im of imgs) { if (y < im.height) { const o = (y * im.width + x) * 4; return [im.data[o], im.data[o+1], im.data[o+2]]; } y -= im.height; }
   };
   const scrollY = await page.evaluate(() => window.scrollY);
-  return { res, px, page, scrollY };
+  return { res, px, page, scrollY, ms: Date.now() - t0 };
 }
 
 { // window-scrolling page
@@ -305,6 +329,62 @@ async function run(urlPath) {
     const { res, px } = await run('/chat');
     const s = res.scale;
     check(res.height / s === 4000 && bandsAt(px, s, Array.from({ length: 40 }, (_, i) => [i, i * 100 + 50])), `chat-style scroller captured in full (${res.height / s} css px of 4000)`);
+  }
+}
+
+{ // capture modes: an element, cleaned-up overlays, a countdown, phone width
+  for (const pg of ctx.pages()) await pg.close();
+  {
+    const { res, px } = await run('/element', { element: true }, async (page) => {
+      await page.waitForTimeout(600);
+      await page.evaluate(() => window.scrollTo(0, 1500));
+      await page.waitForTimeout(200);
+      const r = await page.locator('#t > div').nth(3).boundingBox();
+      await page.mouse.move(r.x + 50, r.y + 50);
+      await page.keyboard.press('ArrowUp'); // from one band up to the whole #t
+      await page.mouse.click(r.x + 50, r.y + 50).catch(() => {});
+    });
+    const s = res.scale;
+    const c = res.edits?.crop;
+    check(!!c && c.w === 600 * s && Math.abs(c.h - 1200 * s) <= 2, `element capture crops to the element (${c && `${c.w / s}x${c.h / s}`} css px)`);
+    const list = Array.from({ length: 12 }, (_, i) => [20 + i, i * 100 + 50]);
+    check(c && list.every(([i, y]) => near(px(c.x + 300 * s, c.y + y * s), bandColor(i))), 'element image is the element, band by band, with no fixed header over it');
+  }
+  {
+    const { res, px, page } = await run('/overlays');
+    const s = res.scale;
+    let found = [];
+    for (let y = 0; y < res.height; y += 10) {
+      for (const x of [200, 600, res.width / s - 50]) {
+        const v = px(Math.round(x * s), y);
+        for (const [name, col] of [['cookie banner', [255, 0, 255]], ['consent box', [0, 255, 255]], ['chat bubble', [255, 255, 0]]]) if (near(v, col) && !found.includes(name)) found.push(name);
+      }
+    }
+    check(!found.length, `cookie banner, consent box and chat bubble hidden (${found.join(', ') || 'none seen'})`);
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('.cookie-banner')).display !== 'none'), 'banner is back after the capture');
+  }
+  {
+    await sw.evaluate(() => chrome.storage.sync.set({ delaySeconds: 2 }));
+    const { res, px, ms } = await run('/menu', { delay: true }, async (page) => {
+      await page.waitForTimeout(700);
+      await page.evaluate(() => { document.getElementById('m').style.display = 'block'; });
+    });
+    check(ms >= 2000 && near(px(100, 100), [0, 0, 255]), `countdown waits, and the menu opened meanwhile is in the image (${ms} ms)`);
+    await sw.evaluate(() => chrome.storage.sync.set({ delaySeconds: 3 }));
+  }
+  {
+    const { res, px, page } = await run('/responsive', { phone: true });
+    check(res.scale === 3 && res.width === 393 * 3, `phone width: 393 css px at 3x (${res.width / res.scale} at ${res.scale}x)`);
+    check(near(px(100, 100), [0, 170, 0]) && near(px(100, res.height - 10), [0, 170, 0]), 'phone width: the page used its phone layout top to bottom');
+    check(await page.evaluate(() => innerWidth) > 500, 'phone width: the tab is back to desktop width afterwards');
+  }
+  {
+    // Chrome's debugging bar is still closing now, so the window changes
+    // height during this capture. Every band must still be in place.
+    const { res, px } = await run('/long');
+    const s2 = res.scale;
+    const bad = Array.from({ length: 150 }, (_, i) => i).filter((i) => !near(px(600, Math.round((i * 200 + 100) * s2)), bandColor(i)));
+    check(res.height === 30000 * s2 && !bad.length, `capture while the window height changes stays seamless (${res.height / s2} css px, ${bad.length} bands off)`);
   }
 }
 
