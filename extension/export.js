@@ -3,6 +3,7 @@
 // the service worker (for auto-download).
 import { buildPdf } from './pdf.js';
 import { paperSize, formatFilename, formatDate } from './settings.js';
+import { hasEdits, outputRect, drawShapes } from './edits.js';
 
 // PDF pages can be at most 14400pt on a side.
 const PDF_MAX_PT = 14400;
@@ -20,17 +21,43 @@ export function context2d(canvas) {
 }
 
 export async function exportImages(capture, settings, format = settings.format) {
-  const count = capture.parts.length;
+  if (!hasEdits(capture.edits)) {
+    const count = capture.parts.length;
+    const files = [];
+    for (let i = 0; i < count; i++) {
+      const blob = format === 'jpg' ? await toJpeg(capture.parts[i]) : capture.parts[i];
+      files.push({ blob, name: formatFilename(settings.filename, capture, format, i, count) });
+    }
+    return files;
+  }
+  // Edited: draw the cropped, annotated image afresh, split into parts the
+  // same way captures are.
+  const src = new Source(capture);
+  await src.init();
+  const partH = Math.max(1, Math.min(CANVAS_MAX_SIDE, Math.floor(64e6 / src.width)));
+  const count = Math.ceil(src.height / partH);
   const files = [];
   for (let i = 0; i < count; i++) {
-    const blob = format === 'jpg' ? await toJpeg(capture.parts[i]) : capture.parts[i];
+    const top = i * partH;
+    const h = Math.min(partH, src.height - top);
+    const canvas = new OffscreenCanvas(src.width, h);
+    const ctx = context2d(canvas);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, src.width, h);
+    await src.draw(ctx, top, h, 1);
+    const blob = await canvas.convertToBlob(format === 'jpg' ? { type: 'image/jpeg', quality: 0.92 } : { type: 'image/png' });
     files.push({ blob, name: formatFilename(settings.filename, capture, format, i, count) });
   }
+  src.close();
   return files;
 }
 
 export async function exportPdf(capture, settings) {
-  const W = capture.width;
+  const reader = new Source(capture);
+  await reader.init();
+  const W = reader.width;
+  const H = reader.height;
+  const crop = outputRect(capture);
   const s = capture.scale;
   const paper = paperSize(settings.paper);
   const stampH = settings.pdfStamp ? 20 : 0;
@@ -48,19 +75,31 @@ export async function exportPdf(capture, settings) {
   }
   slicePx = Math.min(slicePx, CANVAS_MAX_SIDE);
 
-  const reader = new PartReader(capture);
-  await reader.init();
   const stamp = settings.pdfStamp ? stampText(capture, pageW) : null;
   const links = settings.pdfLinks ? capture.links || [] : [];
   const pages = [];
 
-  for (let top = 0; top < capture.height; top += slicePx) {
-    const h = Math.min(slicePx, capture.height - top);
-    const canvas = new OffscreenCanvas(W, h);
+  const smart = !!paper && settings.smartBreaks !== false;
+  const pageHeights = [];
+  for (let top = 0; top < H; ) {
+    let h = Math.min(slicePx, H - top);
+    let canvas = new OffscreenCanvas(W, h);
     const ctx = context2d(canvas);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, W, h);
     await reader.draw(ctx, top, h, 1);
+    // Smart page breaks: end the page in a gap between lines rather than
+    // through the middle of one. The rest moves to the next page.
+    if (smart && top + h < H) {
+      const cut = quietRow(ctx, W, h);
+      if (cut) {
+        const shorter = new OffscreenCanvas(W, cut);
+        context2d(shorter).drawImage(canvas, 0, 0);
+        canvas = shorter;
+        h = cut;
+      }
+    }
+    pageHeights.push(h);
     const jpeg = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer());
 
     const imgH = h / pxPerPt;
@@ -73,35 +112,75 @@ export async function exportPdf(capture, settings) {
       links: [],
     };
     for (const link of links) {
-      const y0 = Math.max(link.y * s, top);
-      const y1 = Math.min((link.y + link.h) * s, top + h);
+      // Link boxes are in CSS px of the page; move them into the crop.
+      const y0 = Math.max(link.y * s - crop.y, top);
+      const y1 = Math.min((link.y + link.h) * s - crop.y, top + h);
       if (y1 - y0 < 1) continue;
-      const x1 = (link.x * s) / pxPerPt;
-      const x2 = ((link.x + link.w) * s) / pxPerPt;
+      const lx0 = Math.max(0, link.x * s - crop.x);
+      const lx1 = Math.min(W, (link.x + link.w) * s - crop.x);
+      if (lx1 - lx0 < 1) continue;
+      const x1 = lx0 / pxPerPt;
+      const x2 = lx1 / pxPerPt;
       const yTop = pageH - stampH - (y0 - top) / pxPerPt;
       const yBottom = pageH - stampH - (y1 - top) / pxPerPt;
       page.links.push({ rect: [x1, yBottom, x2, yTop], uri: link.href });
     }
     pages.push(page);
+    top += h;
   }
   reader.close();
 
-  return { blob: buildPdf(pages), name: formatFilename(settings.filename, capture, 'pdf') };
+  return { blob: buildPdf(pages), name: formatFilename(settings.filename, capture, 'pdf'), pageHeights };
+}
+
+// The best row to end a page at, in the bottom 30% of the band: the one that
+// crosses the fewest changes of colour (a blank gap between lines,
+// paragraphs or pictures), the lowest one if several tie. null if every row
+// is busy (a photo), so the page keeps its full height.
+function quietRow(ctx, w, h) {
+  const from = Math.floor(h * 0.7);
+  const rows = h - from;
+  if (rows < 2) return null;
+  const { data } = ctx.getImageData(0, from, w, rows);
+  const step = Math.max(1, Math.floor(w / 400));
+  const samples = Math.ceil(w / step);
+  let best = null;
+  let bestScore = Infinity;
+  for (let r = rows - 1; r >= 1; r--) {
+    const o = r * w * 4;
+    const r0 = data[o], g0 = data[o + 1], b0 = data[o + 2];
+    let busy = 0;
+    for (let x = 0; x < w; x += step) {
+      const i = o + x * 4;
+      if (Math.abs(data[i] - r0) + Math.abs(data[i + 1] - g0) + Math.abs(data[i + 2] - b0) > 36) busy++;
+    }
+    if (busy < bestScore) {
+      bestScore = busy;
+      best = r;
+      if (busy === 0) break;
+    }
+  }
+  return bestScore <= samples * 0.02 ? from + best : null;
 }
 
 // The image to put on the clipboard. With fit on, every part is joined into
 // one image and shrunk to at most 25 megapixels; otherwise only the first part
 // is copied when there are several.
 export async function exportClipboard(capture, fit) {
-  const W = capture.width;
-  const H = capture.height;
-  if (!fit) return { blob: capture.parts[0], partial: capture.parts.length > 1, scaled: false };
+  const edited = hasEdits(capture.edits);
+  const { w: W, h: H } = outputRect(capture);
+  if (!fit && !edited) return { blob: capture.parts[0], partial: capture.parts.length > 1, scaled: false };
+  if (!fit && edited) {
+    // Unscaled: the first image of the edited result.
+    const [first] = await exportImages(capture, { filename: '' }, 'png');
+    return { blob: first.blob, partial: H > Math.min(CANVAS_MAX_SIDE, Math.floor(64e6 / W)), scaled: false };
+  }
   const scale = Math.min(1, Math.sqrt(COPY_MAX_PIXELS / (W * H)), CANVAS_MAX_SIDE / H);
-  if (scale === 1 && capture.parts.length === 1) return { blob: capture.parts[0], partial: false, scaled: false };
+  if (scale === 1 && capture.parts.length === 1 && !edited) return { blob: capture.parts[0], partial: false, scaled: false };
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(W * scale)), Math.max(1, Math.round(H * scale)));
   const ctx = context2d(canvas);
   ctx.imageSmoothingQuality = 'high';
-  const reader = new PartReader(capture);
+  const reader = new Source(capture);
   await reader.init();
   await reader.draw(ctx, 0, H, scale);
   reader.close();
@@ -140,6 +219,36 @@ function stampText(capture, pageW) {
   let url = capture.url || '';
   if (url.length > maxChars) url = `${url.slice(0, Math.max(0, maxChars - 1))}…`;
   return `${url}    ${date}`;
+}
+
+// The image an export shows: the capture, cropped, with its annotations.
+// Draws any band of rows of it, moving down the image.
+class Source {
+  constructor(capture) {
+    this.reader = new PartReader(capture);
+    this.crop = outputRect(capture);
+    this.shapes = capture.edits?.shapes || [];
+    this.scale = capture.scale;
+    this.width = this.crop.w;
+    this.height = this.crop.h;
+  }
+
+  init() {
+    return this.reader.init();
+  }
+
+  // Draws output rows [top, top + h) at (0, 0) of ctx, scaled by k.
+  async draw(ctx, top, h, k) {
+    ctx.save();
+    ctx.translate(-this.crop.x * k, 0);
+    await this.reader.draw(ctx, this.crop.y + top, h, k);
+    ctx.restore();
+    if (this.shapes.length) drawShapes(ctx, this.shapes, { ox: this.crop.x, oy: this.crop.y + top, k, scale: this.scale });
+  }
+
+  close() {
+    this.reader.close();
+  }
 }
 
 // Reads the stored image parts in order and draws any band of rows of the

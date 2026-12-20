@@ -20,19 +20,20 @@ const EXT = path.join(TMP, 'ext');
 fs.cpSync(path.join(HERE, '..', 'extension'), EXT, { recursive: true });
 const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
 manifest.host_permissions = ['<all_urls>'];
+manifest.permissions.push('debugger'); // phone width, granted up front
 fs.writeFileSync(path.join(EXT, 'manifest.json'), JSON.stringify(manifest));
 fs.appendFileSync(path.join(EXT, 'background.js'), `
 import { getCapture as __get } from './db.js';
-self.__test = async (url) => {
+self.__test = async (url, opts) => {
   const [tab] = await chrome.tabs.query({ url });
-  const rec = await __get((await captureTab(tab)).id);
+  const rec = await __get((await captureTab(tab, opts)).id);
   const parts = [];
   for (const b of rec.parts) {
     const buf = new Uint8Array(await b.arrayBuffer());
     let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
     parts.push(btoa(s));
   }
-  return { id: rec.id, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, stopReason: rec.stopReason, maxScreens: rec.maxScreens, links: rec.links, parts };
+  return { id: rec.id, edits: rec.edits || null, width: rec.width, height: rec.height, scale: rec.scale, truncated: rec.truncated, stopReason: rec.stopReason, maxScreens: rec.maxScreens, links: rec.links, parts };
 };
 `);
 
@@ -75,6 +76,24 @@ const extraPages = {
   '/parallax': `<!doctype html><style>body{margin:0}#sec{position:relative;height:700px;overflow:hidden}#pic{position:absolute;left:0;right:0;top:-300px;height:1300px;background:linear-gradient(#400,#f00)}</style>
     ${Array.from({ length: 10 }, (_, i) => band(i)).join('')}<div id=sec><div id=pic></div></div>${Array.from({ length: 30 }, (_, i) => band(10 + i)).join('')}
     <script>addEventListener('scroll',()=>{const t=sec.getBoundingClientRect().top;pic.style.transform='translateY('+(-t*0.4)+'px)'})</script>`,
+  // A tall element further down, under a fixed red header.
+  '/element': `<!doctype html><style>body{margin:0}header{position:fixed;top:0;left:0;right:0;height:60px;background:#f00;z-index:5}#t{margin:0 100px;width:600px}</style>
+    <header></header>${Array.from({ length: 15 }, (_, i) => band(i)).join('')}<div id=t>${Array.from({ length: 12 }, (_, i) => band(20 + i)).join('')}</div>${Array.from({ length: 15 }, (_, i) => band(40 + i)).join('')}`,
+  // Cookie banner, consent wall from a known vendor, and a chat bubble.
+  '/overlays': `<!doctype html><style>body{margin:0}
+    .cookie-banner{position:fixed;left:0;right:0;bottom:0;height:120px;background:#f0f;z-index:9}
+    #onetrust-banner-sdk{position:fixed;left:0;top:0;width:400px;height:200px;background:#0ff;z-index:9}
+    #chatbox{position:fixed;right:20px;bottom:20px;width:60px;height:60px;border-radius:30px;background:#ff0;z-index:10}</style>
+    ${Array.from({ length: 30 }, (_, i) => band(i)).join('')}
+    <div class=cookie-banner>We use cookies <button>Accept</button></div><div id=onetrust-banner-sdk></div>
+    <div id=chatbox aria-label="Open chat"></div>`,
+  // Green at phone width, red on a desktop.
+  '/responsive': `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;background:#f00}div{height:3000px}@media (max-width:500px){body{background:#0a0}}</style><div></div>`,
+  // A menu that opens a moment after the capture is asked for.
+  '/menu': `<!doctype html><style>body{margin:0}#m{display:none;height:300px;background:#00f}</style><div id=m></div>${Array.from({ length: 10 }, (_, i) => band(i)).join('')}`,
+  // "Lines of text": 34px stripes of short dark strokes (busy across every
+  // row, like letters) with 14px blank gaps, 48px apart.
+  '/lines': `<!doctype html><style>body{margin:0;background:#fff}i{display:block;height:34px;margin-bottom:14px;background:repeating-linear-gradient(90deg,#222 0 5px,#fff 5px 9px)}</style>${'<i></i>'.repeat(120)}`,
   // A chat-style scroller (column-reverse): scrollTop runs negative.
   '/chat': `<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}#s{height:100%;overflow:auto;display:flex;flex-direction:column-reverse}</style>
     <div id=s><div>${Array.from({ length: 40 }, (_, i) => band(i)).join('')}</div></div>`,
@@ -100,14 +119,22 @@ let failures = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failures++; };
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
 
-async function run(urlPath) {
+async function run(urlPath, opts, during) {
   const page = await ctx.newPage();
   const url = 'http://seize.test' + urlPath;
   await page.goto(url);
   await page.evaluate(() => window.scrollTo(0, 333));
   await page.bringToFront();
   const t0 = Date.now();
-  const res = await sw.evaluate((u) => self.__test(u), url);
+  let res;
+  if (during) {
+    // Start the capture, act on the page while it runs, then collect it.
+    await sw.evaluate(([u, o]) => { self.__pending = self.__test(u, o); self.__pending.catch(() => {}); }, [url, opts]);
+    await during(page);
+    res = await sw.evaluate(() => self.__pending);
+  } else {
+    res = await sw.evaluate(([u, o]) => self.__test(u, o), [url, opts]);
+  }
   console.log(`${urlPath}: ${res.width}x${res.height} scale=${res.scale} parts=${res.parts.length} in ${Date.now() - t0}ms`);
   const imgs = res.parts.map((b, i) => {
     const buf = Buffer.from(b, 'base64');
@@ -118,7 +145,7 @@ async function run(urlPath) {
     for (const im of imgs) { if (y < im.height) { const o = (y * im.width + x) * 4; return [im.data[o], im.data[o+1], im.data[o+2]]; } y -= im.height; }
   };
   const scrollY = await page.evaluate(() => window.scrollY);
-  return { res, px, page, scrollY };
+  return { res, px, page, scrollY, ms: Date.now() - t0 };
 }
 
 { // window-scrolling page
@@ -306,6 +333,160 @@ async function run(urlPath) {
     const s = res.scale;
     check(res.height / s === 4000 && bandsAt(px, s, Array.from({ length: 40 }, (_, i) => [i, i * 100 + 50])), `chat-style scroller captured in full (${res.height / s} css px of 4000)`);
   }
+}
+
+{ // capture modes: an element, cleaned-up overlays, a countdown, phone width
+  for (const pg of ctx.pages()) await pg.close();
+  {
+    const { res, px } = await run('/element', { element: true }, async (page) => {
+      await page.waitForTimeout(600);
+      await page.evaluate(() => window.scrollTo(0, 1500));
+      await page.waitForTimeout(200);
+      const r = await page.locator('#t > div').nth(3).boundingBox();
+      await page.mouse.move(r.x + 50, r.y + 50);
+      await page.keyboard.press('ArrowUp'); // from one band up to the whole #t
+      await page.mouse.click(r.x + 50, r.y + 50).catch(() => {});
+    });
+    const s = res.scale;
+    const c = res.edits?.crop;
+    check(!!c && c.w === 600 * s && Math.abs(c.h - 1200 * s) <= 2, `element capture crops to the element (${c && `${c.w / s}x${c.h / s}`} css px)`);
+    const list = Array.from({ length: 12 }, (_, i) => [20 + i, i * 100 + 50]);
+    check(c && list.every(([i, y]) => near(px(c.x + 300 * s, c.y + y * s), bandColor(i))), 'element image is the element, band by band, with no fixed header over it');
+  }
+  {
+    const { res, px, page } = await run('/overlays');
+    const s = res.scale;
+    let found = [];
+    for (let y = 0; y < res.height; y += 10) {
+      for (const x of [200, 600, res.width / s - 50]) {
+        const v = px(Math.round(x * s), y);
+        for (const [name, col] of [['cookie banner', [255, 0, 255]], ['consent box', [0, 255, 255]], ['chat bubble', [255, 255, 0]]]) if (near(v, col) && !found.includes(name)) found.push(name);
+      }
+    }
+    check(!found.length, `cookie banner, consent box and chat bubble hidden (${found.join(', ') || 'none seen'})`);
+    check(await page.evaluate(() => getComputedStyle(document.querySelector('.cookie-banner')).display !== 'none'), 'banner is back after the capture');
+  }
+  {
+    await sw.evaluate(() => chrome.storage.sync.set({ delaySeconds: 2 }));
+    const { res, px, ms } = await run('/menu', { delay: true }, async (page) => {
+      await page.waitForTimeout(700);
+      await page.evaluate(() => { document.getElementById('m').style.display = 'block'; });
+    });
+    check(ms >= 2000 && near(px(100, 100), [0, 0, 255]), `countdown waits, and the menu opened meanwhile is in the image (${ms} ms)`);
+    await sw.evaluate(() => chrome.storage.sync.set({ delaySeconds: 3 }));
+  }
+  {
+    const { res, px, page } = await run('/responsive', { phone: true });
+    check(res.scale === 3 && res.width === 393 * 3, `phone width: 393 css px at 3x (${res.width / res.scale} at ${res.scale}x)`);
+    check(near(px(100, 100), [0, 170, 0]) && near(px(100, res.height - 10), [0, 170, 0]), 'phone width: the page used its phone layout top to bottom');
+    check(await page.evaluate(() => innerWidth) > 500, 'phone width: the tab is back to desktop width afterwards');
+  }
+  {
+    // Chrome's debugging bar is still closing now, so the window changes
+    // height during this capture. Every band must still be in place.
+    const { res, px } = await run('/long');
+    const s2 = res.scale;
+    const bad = Array.from({ length: 150 }, (_, i) => i).filter((i) => !near(px(600, Math.round((i * 200 + 100) * s2)), bandColor(i)));
+    check(res.height === 30000 * s2 && !bad.length, `capture while the window height changes stays seamless (${res.height / s2} css px, ${bad.length} bands off)`);
+  }
+}
+
+{ // smart PDF page breaks land in the gaps between lines
+  for (const pg of ctx.pages()) await pg.close();
+  const { res } = await run('/lines');
+  const extId = new URL(sw.url()).host;
+  const pg = await ctx.newPage();
+  await pg.goto(`chrome-extension://${extId}/options.html`);
+  const heights = await pg.evaluate(async (id) => {
+    const { getCapture } = await import('./db.js');
+    const { exportPdf } = await import('./export.js');
+    const cap = await getCapture(id);
+    const base = { filename: 'x', paper: 'letter', pdfStamp: false, pdfLinks: false };
+    return {
+      smart: (await exportPdf(cap, { ...base, smartBreaks: true })).pageHeights,
+      plain: (await exportPdf(cap, { ...base, smartBreaks: false })).pageHeights,
+    };
+  }, res.id);
+  const s = res.scale;
+  const inGap = (list) => {
+    const out = [];
+    let y = 0;
+    for (const h of list.slice(0, -1)) { y += h; out.push(((y / s) % 48) >= 34); }
+    return out;
+  };
+  const smart = inGap(heights.smart);
+  check(smart.length >= 3 && smart.every(Boolean), `smart page breaks all fall between lines (${smart.length} breaks)`);
+  check(inGap(heights.plain).some((ok) => !ok), 'without smart breaks, some pages cut through a line');
+  await pg.close();
+}
+
+{ // the editor: crop, blur, box, arrow and text, drawn with the mouse
+  for (const pg of ctx.pages()) await pg.close();
+  const { res } = await run('/');
+  const extId = new URL(sw.url()).host;
+  const ed = await ctx.newPage();
+  await ed.setViewportSize({ width: 1200, height: 900 });
+  await ed.goto(`chrome-extension://${extId}/capture.html?id=${res.id}&edit=1`);
+  await ed.waitForSelector('.sheet.editing svg');
+  const box = await ed.locator('.sheet').boundingBox();
+  const W = res.width, H = res.height;
+  // Image pixel -> point on screen.
+  const at = (x, y) => [box.x + (x / W) * box.width, box.y + (y / H) * box.height];
+  const drag = async (tool, [x1, y1], [x2, y2]) => {
+    await ed.click(`[data-tool=${tool}]`);
+    await ed.mouse.move(...at(x1, y1));
+    await ed.mouse.down();
+    await ed.mouse.move(...at((x1 + x2) / 2, (y1 + y2) / 2), { steps: 4 });
+    await ed.mouse.move(...at(x2, y2), { steps: 4 });
+    await ed.mouse.up();
+  };
+  await drag('crop', [100, 100], [2000, 1300]);
+  await drag('blur', [200, 200], [800, 500]);
+  await drag('box', [900, 200], [1500, 600]);
+  await drag('arrow', [300, 900], [900, 1100]);
+  await ed.click('[data-tool=text]');
+  await ed.mouse.click(...at(1000, 800));
+  await ed.keyboard.type('Hello');
+  await ed.keyboard.press('Enter');
+  check(await ed.locator('svg g[data-i]').count() === 4, 'editor holds four marks');
+  check((await ed.textContent('#size')).includes('(cropped)'), 'size line says cropped');
+  await ed.waitForTimeout(600); // edits save after 300 ms
+
+  // Reload: the edits are still there.
+  await ed.reload();
+  await ed.waitForSelector('.sheet svg g[data-i]');
+  check(await ed.locator('svg g[data-i]').count() === 4, 'edits survive a reload');
+
+  const out = await ed.evaluate(async (id) => {
+    const { getCapture } = await import('./db.js');
+    const { exportImages, exportPdf } = await import('./export.js');
+    const cap = await getCapture(id);
+    const [file] = await exportImages(cap, { filename: 'x', format: 'png' });
+    const pdf = await exportPdf(cap, { filename: 'x', paper: 'full', pdfStamp: false, pdfLinks: true });
+    const buf = new Uint8Array(await file.blob.arrayBuffer());
+    let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return { png: btoa(s), crop: cap.edits.crop, pdfBytes: pdf.blob.size };
+  }, res.id);
+  const img = PNG.sync.read(Buffer.from(out.png, 'base64'));
+  fs.writeFileSync(`${OUT}/edited.png`, Buffer.from(out.png, 'base64'));
+  const { crop } = out;
+  const P = (x, y) => { const o = ((y - crop.y) * img.width + (x - crop.x)) * 4; return [img.data[o], img.data[o + 1], img.data[o + 2]]; };
+  check(Math.abs(img.width - 1900) <= 6 && Math.abs(img.height - 1200) <= 6 && img.width === crop.w && img.height === crop.h,
+    `export is cropped (${img.width}x${img.height}, asked ~1900x1200)`);
+  // Blur: the band edge at y=400 (device px) falls inside a blur square, so
+  // that square is a mix of the two band colours, flat all over.
+  const mix = P(500, 405);
+  check(!near(mix, bandColor(0)) && !near(mix, bandColor(1)) && near(P(490, 395), mix) && near(P(510, 415), mix),
+    `blur turns the area into flat squares (${mix})`);
+  check(near(P(150, 450), bandColor(1)) || near(P(150, 450), [255, 0, 0]), 'outside the blur is untouched');
+  const red = [229, 56, 59];
+  check(near(P(1200, 200), red), `box edge drawn (${P(1200, 200)})`);
+  check(near(P(600, 1000), red), `arrow drawn (${P(600, 1000)})`);
+  let ink = 0;
+  for (let y = 800; y < 850; y++) for (let x = 1000; x < 1220; x++) if (near(P(x, y), red)) ink++;
+  check(ink > 200, `text drawn (${ink} red pixels)`);
+  check(out.pdfBytes > 1000, 'cropped, marked-up PDF exports');
+  await ed.close();
 }
 
 await ctx.close();

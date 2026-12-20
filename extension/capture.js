@@ -1,13 +1,16 @@
-import { getCapture, deleteCapture } from './db.js';
+import { getCapture, deleteCapture, saveEdits } from './db.js';
 import { getSettings } from './settings.js';
 import { exportImages, exportPdf, exportClipboard } from './export.js';
 import { saveFiles } from './save.js';
+import { createEditor } from './editor.js';
+import { outputRect } from './edits.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 let capture;
 let settings;
+let editor;
 
 init();
 
@@ -28,9 +31,10 @@ async function init() {
   link.textContent = host;
   link.target = '_blank';
   link.rel = 'noreferrer';
-  const cssW = Math.round(capture.width / capture.scale);
-  const cssH = Math.round(capture.height / capture.scale);
-  sub.append(link, ` · ${cssW} × ${cssH} · ${new Date(capture.createdAt).toLocaleString()}`);
+  const size = document.createElement('span');
+  size.id = 'size';
+  sub.append(link, ' · ', size, ` · ${new Date(capture.createdAt).toLocaleString()}`);
+  showSize();
 
   const notes = [];
   if (capture.visibleOnly) notes.push('Chrome does not let extensions scroll this page, so only the visible part was captured.');
@@ -51,15 +55,91 @@ async function init() {
 
   labelButtons();
 
-  for (const blob of capture.parts) {
+  // The page images stacked on a sheet, with the editor's layers on top.
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  const parts = [];
+  let top = 0;
+  for (let i = 0; i < capture.parts.length; i++) {
     const img = new Image();
-    img.src = URL.createObjectURL(blob);
+    img.src = URL.createObjectURL(capture.parts[i]);
     img.alt = capture.parts.length > 1 ? 'Part of the page screenshot' : 'Page screenshot';
-    img.addEventListener('click', toggleZoom);
-    $('stage').append(img);
+    img.draggable = false;
+    img.addEventListener('click', () => !editor?.editing && toggleZoom());
+    sheet.append(img);
+    const height = capture.partHeights?.[i];
+    parts.push({ img, top, height });
+    top += height ?? 0;
   }
+  // Older captures don't record part heights: read them from the images.
+  await Promise.all(parts.map((p) => p.img.decode().catch(() => {})));
+  if (parts.some((p) => p.height === undefined)) {
+    let y = 0;
+    for (const p of parts) {
+      p.top = y;
+      p.height = p.img.naturalHeight;
+      y += p.height;
+    }
+  }
+  $('stage').append(sheet);
+  sizeSheet();
+  editor = createEditor({ sheet, capture, parts, onChange: editsChanged });
   $('capture-actions').hidden = false;
+  if (params.get('edit') === '1') setEditing(true);
 }
+
+function showSize() {
+  const r = outputRect(capture);
+  const cropped = r.w !== capture.width || r.h !== capture.height;
+  $('size').textContent = `${Math.round(r.w / capture.scale)} × ${Math.round(r.h / capture.scale)}${cropped ? ' (cropped)' : ''}`;
+}
+
+let saveTimer;
+function editsChanged(edits) {
+  capture.edits = edits;
+  showSize();
+  dragFile = null;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveEdits(capture.id, edits).catch((err) => toast(`Couldn't save edits: ${err.message}`)), 300);
+}
+
+function setEditing(on) {
+  // The toolbar sticks just under the header, whatever height it wrapped to.
+  $('tools').style.top = `${document.querySelector('.bar').offsetHeight}px`;
+  editor.setEditing(on);
+  $('edit').setAttribute('aria-pressed', String(on));
+}
+
+// Drag out: Chrome can drop a file into Finder, the desktop or another app
+// from a DownloadURL. The file must exist before the drag starts, so it is
+// made when the pointer comes near the handle.
+let dragFile = null;
+let dragMaking = null;
+async function makeDragFile() {
+  if (dragFile || dragMaking) return dragMaking;
+  dragMaking = (async () => {
+    const [file] = await exportImages(capture, settings);
+    const type = file.name.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
+    dragFile = { url: URL.createObjectURL(file.blob), name: file.name, type };
+  })().finally(() => (dragMaking = null));
+  return dragMaking;
+}
+$('drag').addEventListener('pointerenter', () => capture && makeDragFile().catch(() => {}));
+$('drag').addEventListener('focus', () => capture && makeDragFile().catch(() => {}));
+$('drag').addEventListener('dragstart', (e) => {
+  if (!dragFile) {
+    e.preventDefault();
+    toast('Getting the image ready. Try again in a moment.');
+    makeDragFile().catch(() => {});
+    return;
+  }
+  e.dataTransfer.effectAllowed = 'copy';
+  e.dataTransfer.setData('DownloadURL', `${dragFile.type}:${dragFile.name}:${dragFile.url}`);
+  e.dataTransfer.setData('text/uri-list', dragFile.url);
+  const img = document.querySelector('.sheet img');
+  if (img) e.dataTransfer.setDragImage(img, 20, 20);
+  if (capture.parts.length > 1 && !capture.edits?.crop) toast('Dragging the first of the images. Download gets all of them.');
+});
 
 // Options can change in another tab while this one is open: keep in step.
 function labelButtons() {
@@ -85,6 +165,7 @@ const actions = {
     toast(partial ? 'Copied the first image. Use Download to get all of it.' : scaled ? 'Copied (scaled down to fit Google Docs limits)' : 'Copied to clipboard');
   },
   zoom: toggleZoom,
+  edit: () => setEditing(!editor.editing),
   async delete() {
     await deleteCapture(capture.id);
     window.close();
@@ -102,6 +183,7 @@ async function save(makeFiles, opts) {
 
 async function run(action, button) {
   if (!capture || !actions[action] || document.body.classList.contains('busy')) return;
+  if (action === 'edit' || action === 'zoom') return actions[action]();
   settings = await getSettings();
   if (button) button.disabled = true;
   document.body.classList.add('busy');
@@ -116,14 +198,21 @@ async function run(action, button) {
   }
 }
 
-document.querySelector('.bar').addEventListener('click', (e) => {
-  const button = e.target.closest('button[data-action]');
-  if (button) run(button.dataset.action, button);
-});
+for (const bar of document.querySelectorAll('.bar, .tools')) {
+  bar.addEventListener('click', (e) => {
+    const button = e.target.closest('button[data-action]');
+    if (button) run(button.dataset.action, button);
+  });
+}
 
 // ⌘/Ctrl+S downloads, ⇧⌘/Ctrl+S asks where to save, ⌘/Ctrl+C copies.
 document.addEventListener('keydown', (e) => {
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || !capture) return;
+  if (!capture || e.target.matches?.('input, textarea')) return;
+  if (e.key.toLowerCase() === 'e' && !e.metaKey && !e.ctrlKey && !e.altKey && editor) {
+    e.preventDefault();
+    return setEditing(!editor.editing);
+  }
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
   // Holding the keys down repeats them; one press, one export.
   if (e.repeat || document.body.classList.contains('busy')) {
     if (['s', 'c'].includes(e.key.toLowerCase())) e.preventDefault();
@@ -144,12 +233,17 @@ document.addEventListener('keydown', (e) => {
 });
 
 function toggleZoom() {
-  const stage = $('stage');
-  const actual = stage.classList.toggle('fit') === false;
+  const actual = $('stage').classList.toggle('fit') === false;
   $('zoom').setAttribute('aria-pressed', String(actual));
-  for (const img of stage.querySelectorAll('img')) {
-    img.style.width = actual ? `${capture.width / capture.scale}px` : '';
-  }
+  sizeSheet();
+}
+
+// Fit: as wide as the window allows, up to 1200px and never past actual size.
+function sizeSheet() {
+  const sheet = document.querySelector('.sheet');
+  if (!sheet) return;
+  const cssW = capture.width / capture.scale;
+  sheet.style.width = $('stage').classList.contains('fit') ? `min(100%, 1200px, ${cssW}px)` : `${cssW}px`;
 }
 
 function hostOf(url) {

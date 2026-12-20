@@ -6,12 +6,15 @@ export const DEFAULTS = {
   paper: 'letter', // PDF page size, see PAPER
   pdfStamp: false, // print the page URL and capture time at the top of each PDF page
   pdfLinks: true, // keep the page's links clickable in the PDF
+  smartBreaks: true, // end PDF pages in gaps between lines, not through them
   filename: 'screencapture-{url}-{date:yyyy-MM-dd-HH_mm_ss}',
   directory: '', // subfolder of Downloads (needs the downloads permission)
   saveAs: false, // always show the Save As dialog (needs the downloads permission)
   autoDownload: false, // skip the result tab and save straight away (needs the downloads permission)
   fitCopy: true, // shrink copied images to 25 megapixels so Google Docs and Slides accept them
   maxScreens: 10, // infinite scroll: screens to capture past the page's original bottom
+  hideOverlays: true, // hide cookie banners, consent pop-ups and chat widgets while capturing
+  delaySeconds: 3, // "Capture in N seconds"
 };
 
 // PDF page sizes in points (1/72 in), portrait.

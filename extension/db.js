@@ -7,24 +7,31 @@
 const DB_NAME = 'tallshot';
 const STORE = 'captures';
 
+// Version 2 adds the edits store: crop and annotations, kept apart from the
+// images so that saving an edit never rewrites megabytes of image data.
+const EDITS = 'edits';
+
 function openDb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
-      const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-      store.createIndex('createdAt', 'createdAt');
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE)) {
+        db.createObjectStore(STORE, { keyPath: 'id' }).createIndex('createdAt', 'createdAt');
+      }
+      if (!db.objectStoreNames.contains(EDITS)) db.createObjectStore(EDITS);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function run(mode, fn) {
+async function run(mode, fn, stores = STORE) {
   const db = await openDb();
   try {
     return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, mode);
-      const req = fn(tx.objectStore(STORE));
+      const tx = db.transaction(stores, mode);
+      const req = fn(Array.isArray(stores) ? tx : tx.objectStore(stores));
       tx.oncomplete = () => resolve(req?.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
@@ -35,11 +42,39 @@ async function run(mode, fn) {
 }
 
 export const saveCapture = (record) => run('readwrite', (s) => s.put(record));
-export const getCapture = (id) => run('readonly', (s) => s.get(id));
-export const deleteCapture = (id) => run('readwrite', (s) => s.delete(id));
 
-// Newest first.
+// A capture with its edits (crop and annotations) attached as .edits.
+export async function getCapture(id) {
+  let record, edits;
+  await run('readonly', (tx) => {
+    tx.objectStore(STORE).get(id).onsuccess = (e) => (record = e.target.result);
+    tx.objectStore(EDITS).get(id).onsuccess = (e) => (edits = e.target.result);
+  }, [STORE, EDITS]);
+  if (record && edits) record.edits = edits;
+  return record;
+}
+
+export const saveEdits = (id, edits) => run('readwrite', (s) => s.put(edits, id), EDITS);
+
+export const deleteCapture = (id) => run('readwrite', (tx) => {
+  tx.objectStore(STORE).delete(id);
+  tx.objectStore(EDITS).delete(id);
+}, [STORE, EDITS]);
+
+// Newest first, each with its edits attached.
 export async function listCaptures() {
-  const all = await run('readonly', (s) => s.index('createdAt').getAll());
-  return (all || []).reverse();
+  let all = [];
+  const edits = new Map();
+  await run('readonly', (tx) => {
+    tx.objectStore(STORE).index('createdAt').getAll().onsuccess = (e) => (all = e.target.result || []);
+    const cur = tx.objectStore(EDITS).openCursor();
+    cur.onsuccess = () => {
+      const c = cur.result;
+      if (!c) return;
+      edits.set(c.key, c.value);
+      c.continue();
+    };
+  }, [STORE, EDITS]);
+  for (const r of all) if (edits.has(r.id)) r.edits = edits.get(r.id);
+  return all.reverse();
 }
