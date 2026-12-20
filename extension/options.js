@@ -86,7 +86,7 @@ async function updatePhone() {
   const has = await hasPhonePermission();
   $('phone-status').textContent = has
     ? 'On. "Capture at phone width" lays the page out as a 393-pixel-wide phone screen. While it runs, Chrome shows a "started debugging this browser" bar; that is Chrome\'s phone emulator at work, and it goes away when the capture ends.'
-    : '"Capture at phone width" lays the page out as a phone screen, using Chrome\'s built-in phone emulator. Chrome lists that as "debugger" access and asks you to allow it once.';
+    : '"Capture at phone width" lays the page out as a phone screen, using Chrome\'s built-in phone emulator. Chrome lists that as "debugger" access, and its prompt says the extension can "read and change all your data on all websites". Seize the Page uses it only during a phone-width capture, and nothing leaves your browser. You can turn it off here at any time.';
   $('phone-toggle').textContent = has ? 'Turn off' : 'Allow';
 }
 

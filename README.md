@@ -84,7 +84,7 @@ Right-click the toolbar button and choose **Options**:
 | `storage`, `unlimitedStorage` | Keep options and screenshots locally |
 | `contextMenus` | The capture options and "All screenshots" on the toolbar button, and the capture options on the page's right-click menu |
 | `downloads` (optional) | Folder, Save As and auto-download. Asked for only when you turn one on |
-| `debugger` (optional) | Phone-width captures, through Chrome's device emulation. Asked for only when you allow it in Options. While it runs, Chrome shows a "started debugging this browser" bar |
+| `debugger` (optional) | Phone-width captures, through Chrome's device emulation. Asked for only when you allow it in Options. Chrome's prompt warns that it can "read and change all your data on all websites", because the debugger could be used that way; Seize the Page attaches it only for the length of a phone-width capture, and you can turn it off in Options. While it runs, Chrome shows a "started debugging this browser" bar |
 
 ## Limits
 
