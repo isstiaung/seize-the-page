@@ -91,6 +91,9 @@ const extraPages = {
   '/responsive': `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;background:#f00}div{height:3000px}@media (max-width:500px){body{background:#0a0}}</style><div></div>`,
   // A menu that opens a moment after the capture is asked for.
   '/menu': `<!doctype html><style>body{margin:0}#m{display:none;height:300px;background:#00f}</style><div id=m></div>${Array.from({ length: 10 }, (_, i) => band(i)).join('')}`,
+  // "Lines of text": 34px stripes of short dark strokes (busy across every
+  // row, like letters) with 14px blank gaps, 48px apart.
+  '/lines': `<!doctype html><style>body{margin:0;background:#fff}i{display:block;height:34px;margin-bottom:14px;background:repeating-linear-gradient(90deg,#222 0 5px,#fff 5px 9px)}</style>${'<i></i>'.repeat(120)}`,
   // A chat-style scroller (column-reverse): scrollTop runs negative.
   '/chat': `<!doctype html><style>html,body{margin:0;height:100%;overflow:hidden}#s{height:100%;overflow:auto;display:flex;flex-direction:column-reverse}</style>
     <div id=s><div>${Array.from({ length: 40 }, (_, i) => band(i)).join('')}</div></div>`,
@@ -386,6 +389,35 @@ async function run(urlPath, opts, during) {
     const bad = Array.from({ length: 150 }, (_, i) => i).filter((i) => !near(px(600, Math.round((i * 200 + 100) * s2)), bandColor(i)));
     check(res.height === 30000 * s2 && !bad.length, `capture while the window height changes stays seamless (${res.height / s2} css px, ${bad.length} bands off)`);
   }
+}
+
+{ // smart PDF page breaks land in the gaps between lines
+  for (const pg of ctx.pages()) await pg.close();
+  const { res } = await run('/lines');
+  const extId = new URL(sw.url()).host;
+  const pg = await ctx.newPage();
+  await pg.goto(`chrome-extension://${extId}/options.html`);
+  const heights = await pg.evaluate(async (id) => {
+    const { getCapture } = await import('./db.js');
+    const { exportPdf } = await import('./export.js');
+    const cap = await getCapture(id);
+    const base = { filename: 'x', paper: 'letter', pdfStamp: false, pdfLinks: false };
+    return {
+      smart: (await exportPdf(cap, { ...base, smartBreaks: true })).pageHeights,
+      plain: (await exportPdf(cap, { ...base, smartBreaks: false })).pageHeights,
+    };
+  }, res.id);
+  const s = res.scale;
+  const inGap = (list) => {
+    const out = [];
+    let y = 0;
+    for (const h of list.slice(0, -1)) { y += h; out.push(((y / s) % 48) >= 34); }
+    return out;
+  };
+  const smart = inGap(heights.smart);
+  check(smart.length >= 3 && smart.every(Boolean), `smart page breaks all fall between lines (${smart.length} breaks)`);
+  check(inGap(heights.plain).some((ok) => !ok), 'without smart breaks, some pages cut through a line');
+  await pg.close();
 }
 
 { // the editor: crop, blur, box, arrow and text, drawn with the mouse

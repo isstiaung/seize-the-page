@@ -31,9 +31,16 @@ Installed it as **Tallshot** in `~/Extensions/tallshot`? Keep that folder: `npm 
   If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Set one for Seize the Page at `chrome://extensions/shortcuts`.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
 - To stop early, click the Seize the Page button again. It keeps what it has captured so far.
+- More ways to capture, from the toolbar button's right-click menu, the right-click menu on any page, or keyboard shortcuts you set at `chrome://extensions/shortcuts`:
+  - **Capture an element…** Hover to outline part of the page and click it. ↑ and ↓ widen or narrow the outline; Esc cancels. You get just that part, even if it's taller than the window.
+  - **Capture in 3 seconds**, so you can open a menu or hover over something first. Click the button again to cancel.
+  - **Capture at phone width**: the page laid out for a 393-pixel-wide phone screen, at 3× resolution.
+- Cookie banners, consent pop-ups and chat bubbles are hidden while capturing, and come back afterwards.
 - In the result tab:
   - **Download** in your chosen format (⌘/Ctrl+S; ⇧⌘/Ctrl+S asks where to save), the other format, or **PDF**
   - **Copy** (⌘/Ctrl+C)
+  - **Drag out**: drag the image straight into a folder or another app
+  - **Edit** (E): crop, blur (for emails, names and numbers), highlight, boxes, arrows and text, in six colours, with undo. Edits save as you go and every download, copy and PDF includes them. The original capture is kept: **Reset** takes them all off.
   - **Actual size** (or click the image)
   - **Delete**
 - **All screenshots** (in the result tab, or right-click the toolbar button) lists every capture, with bulk download and delete. Captures stay on your computer until you delete them.
@@ -45,9 +52,12 @@ Right-click the toolbar button and choose **Options**:
 | Option | Default |
 |---|---|
 | Infinite scroll | Capture the page as it first loaded, plus at most 10 more screens of newly loaded content (1–500) |
+| Clean up | Hide cookie banners, consent pop-ups and chat bubbles while capturing (on) |
+| Countdown | 3 seconds before **Capture in…** starts (1–60) |
+| Phone width | Off until you allow it. It uses Chrome's phone emulator, which Chrome lists as debugger access |
 | Image format | PNG (or JPG) |
 | PDF page size | US Letter. Also Letter landscape, Legal (portrait or landscape), A4 (portrait or landscape), or the full image on one page |
-| PDF extras | Print the URL and capture time on each page (off); keep links clickable (on) |
+| PDF extras | Print the URL and capture time on each page (off); keep links clickable (on); smart page breaks, so pages end in a gap rather than through a line of text (on) |
 | File name template | `screencapture-{url}-{date:yyyy-MM-dd-HH_mm_ss}`. Tokens: `{url}` `{domain}` `{path}` `{title}` `{date:…}` |
 | Copy | Shrink to 25 megapixels so Google Docs and Slides accept the paste (on) |
 | Downloads folder, Save As, auto-download | Off. These need the optional Downloads permission, which Seize the Page asks for only when you turn one on |
@@ -63,6 +73,8 @@ Right-click the toolbar button and choose **Options**:
 - Pages that scroll an inner element rather than the window (mail, docs and chat apps, or `<body>` itself) are detected, and that element is captured.
 - Pages taller than a canvas can hold (about 13,000 CSS px at 2×) are split into several images. Downloads include every part, and Copy joins them.
 - `pdf.js` is a small PDF writer with no dependencies.
+- Edits are stored as data next to the capture (`edits.js`), never burned into it, and every export draws them fresh. Blur averages the area into flat squares, so the text underneath can't be recovered from the image.
+- Phone width uses Chrome's own device emulation through the `debugger` API, and takes each frame from the emulated screen.
 
 ## Permissions
 
@@ -70,14 +82,17 @@ Right-click the toolbar button and choose **Options**:
 |---|---|
 | `activeTab`, `scripting` | Touch a page only when you click the button or press the shortcut |
 | `storage`, `unlimitedStorage` | Keep options and screenshots locally |
-| `contextMenus` | The "All screenshots" item on the toolbar button |
+| `contextMenus` | The capture options and "All screenshots" on the toolbar button, and the capture options on the page's right-click menu |
 | `downloads` (optional) | Folder, Save As and auto-download. Asked for only when you turn one on |
+| `debugger` (optional) | Phone-width captures, through Chrome's device emulation. Asked for only when you allow it in Options. While it runs, Chrome shows a "started debugging this browser" bar |
 
 ## Limits
 
 - Chrome blocks extensions from scripting its own pages (`chrome://`, the new tab page, the Chrome Web Store). Seize the Page captures the visible part if Chrome allows it, and otherwise explains why it can't.
 - For `file://` pages, turn on **Allow access to file URLs** on the extension's details page. The error page has a button that takes you there.
 - Infinite-scroll pages stop 10 screens past their original bottom (change it in Options), or when you click the button again. Ordinary long pages are captured in full, up to 1,000 screens.
+- Resizing the window's width mid-capture stops the capture. Changes in height (an infobar, the downloads bar) are fine.
+- Phone width lays the page out at phone size, but a site that serves a different page to phones (by checking the browser's name) still sends its desktop version.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
 
 ## Develop and release

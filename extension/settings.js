@@ -6,6 +6,7 @@ export const DEFAULTS = {
   paper: 'letter', // PDF page size, see PAPER
   pdfStamp: false, // print the page URL and capture time at the top of each PDF page
   pdfLinks: true, // keep the page's links clickable in the PDF
+  smartBreaks: true, // end PDF pages in gaps between lines, not through them
   filename: 'screencapture-{url}-{date:yyyy-MM-dd-HH_mm_ss}',
   directory: '', // subfolder of Downloads (needs the downloads permission)
   saveAs: false, // always show the Save As dialog (needs the downloads permission)

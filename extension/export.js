@@ -79,13 +79,27 @@ export async function exportPdf(capture, settings) {
   const links = settings.pdfLinks ? capture.links || [] : [];
   const pages = [];
 
-  for (let top = 0; top < H; top += slicePx) {
-    const h = Math.min(slicePx, H - top);
-    const canvas = new OffscreenCanvas(W, h);
+  const smart = !!paper && settings.smartBreaks !== false;
+  const pageHeights = [];
+  for (let top = 0; top < H; ) {
+    let h = Math.min(slicePx, H - top);
+    let canvas = new OffscreenCanvas(W, h);
     const ctx = context2d(canvas);
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, W, h);
     await reader.draw(ctx, top, h, 1);
+    // Smart page breaks: end the page in a gap between lines rather than
+    // through the middle of one. The rest moves to the next page.
+    if (smart && top + h < H) {
+      const cut = quietRow(ctx, W, h);
+      if (cut) {
+        const shorter = new OffscreenCanvas(W, cut);
+        context2d(shorter).drawImage(canvas, 0, 0);
+        canvas = shorter;
+        h = cut;
+      }
+    }
+    pageHeights.push(h);
     const jpeg = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer());
 
     const imgH = h / pxPerPt;
@@ -112,10 +126,41 @@ export async function exportPdf(capture, settings) {
       page.links.push({ rect: [x1, yBottom, x2, yTop], uri: link.href });
     }
     pages.push(page);
+    top += h;
   }
   reader.close();
 
-  return { blob: buildPdf(pages), name: formatFilename(settings.filename, capture, 'pdf') };
+  return { blob: buildPdf(pages), name: formatFilename(settings.filename, capture, 'pdf'), pageHeights };
+}
+
+// The best row to end a page at, in the bottom 30% of the band: the one that
+// crosses the fewest changes of colour (a blank gap between lines,
+// paragraphs or pictures), the lowest one if several tie. null if every row
+// is busy (a photo), so the page keeps its full height.
+function quietRow(ctx, w, h) {
+  const from = Math.floor(h * 0.7);
+  const rows = h - from;
+  if (rows < 2) return null;
+  const { data } = ctx.getImageData(0, from, w, rows);
+  const step = Math.max(1, Math.floor(w / 400));
+  const samples = Math.ceil(w / step);
+  let best = null;
+  let bestScore = Infinity;
+  for (let r = rows - 1; r >= 1; r--) {
+    const o = r * w * 4;
+    const r0 = data[o], g0 = data[o + 1], b0 = data[o + 2];
+    let busy = 0;
+    for (let x = 0; x < w; x += step) {
+      const i = o + x * 4;
+      if (Math.abs(data[i] - r0) + Math.abs(data[i + 1] - g0) + Math.abs(data[i + 2] - b0) > 36) busy++;
+    }
+    if (busy < bestScore) {
+      bestScore = busy;
+      best = r;
+      if (busy === 0) break;
+    }
+  }
+  return bestScore <= samples * 0.02 ? from + best : null;
 }
 
 // The image to put on the clipboard. With fit on, every part is joined into
