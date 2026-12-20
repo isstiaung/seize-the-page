@@ -308,6 +308,75 @@ async function run(urlPath) {
   }
 }
 
+{ // the editor: crop, blur, box, arrow and text, drawn with the mouse
+  for (const pg of ctx.pages()) await pg.close();
+  const { res } = await run('/');
+  const extId = new URL(sw.url()).host;
+  const ed = await ctx.newPage();
+  await ed.setViewportSize({ width: 1200, height: 900 });
+  await ed.goto(`chrome-extension://${extId}/capture.html?id=${res.id}&edit=1`);
+  await ed.waitForSelector('.sheet.editing svg');
+  const box = await ed.locator('.sheet').boundingBox();
+  const W = res.width, H = res.height;
+  // Image pixel -> point on screen.
+  const at = (x, y) => [box.x + (x / W) * box.width, box.y + (y / H) * box.height];
+  const drag = async (tool, [x1, y1], [x2, y2]) => {
+    await ed.click(`[data-tool=${tool}]`);
+    await ed.mouse.move(...at(x1, y1));
+    await ed.mouse.down();
+    await ed.mouse.move(...at((x1 + x2) / 2, (y1 + y2) / 2), { steps: 4 });
+    await ed.mouse.move(...at(x2, y2), { steps: 4 });
+    await ed.mouse.up();
+  };
+  await drag('crop', [100, 100], [2000, 1300]);
+  await drag('blur', [200, 200], [800, 500]);
+  await drag('box', [900, 200], [1500, 600]);
+  await drag('arrow', [300, 900], [900, 1100]);
+  await ed.click('[data-tool=text]');
+  await ed.mouse.click(...at(1000, 800));
+  await ed.keyboard.type('Hello');
+  await ed.keyboard.press('Enter');
+  check(await ed.locator('svg g[data-i]').count() === 4, 'editor holds four marks');
+  check((await ed.textContent('#size')).includes('(cropped)'), 'size line says cropped');
+  await ed.waitForTimeout(600); // edits save after 300 ms
+
+  // Reload: the edits are still there.
+  await ed.reload();
+  await ed.waitForSelector('.sheet svg g[data-i]');
+  check(await ed.locator('svg g[data-i]').count() === 4, 'edits survive a reload');
+
+  const out = await ed.evaluate(async (id) => {
+    const { getCapture } = await import('./db.js');
+    const { exportImages, exportPdf } = await import('./export.js');
+    const cap = await getCapture(id);
+    const [file] = await exportImages(cap, { filename: 'x', format: 'png' });
+    const pdf = await exportPdf(cap, { filename: 'x', paper: 'full', pdfStamp: false, pdfLinks: true });
+    const buf = new Uint8Array(await file.blob.arrayBuffer());
+    let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    return { png: btoa(s), crop: cap.edits.crop, pdfBytes: pdf.blob.size };
+  }, res.id);
+  const img = PNG.sync.read(Buffer.from(out.png, 'base64'));
+  fs.writeFileSync(`${OUT}/edited.png`, Buffer.from(out.png, 'base64'));
+  const { crop } = out;
+  const P = (x, y) => { const o = ((y - crop.y) * img.width + (x - crop.x)) * 4; return [img.data[o], img.data[o + 1], img.data[o + 2]]; };
+  check(Math.abs(img.width - 1900) <= 6 && Math.abs(img.height - 1200) <= 6 && img.width === crop.w && img.height === crop.h,
+    `export is cropped (${img.width}x${img.height}, asked ~1900x1200)`);
+  // Blur: the band edge at y=400 (device px) falls inside a blur square, so
+  // that square is a mix of the two band colours, flat all over.
+  const mix = P(500, 405);
+  check(!near(mix, bandColor(0)) && !near(mix, bandColor(1)) && near(P(490, 395), mix) && near(P(510, 415), mix),
+    `blur turns the area into flat squares (${mix})`);
+  check(near(P(150, 450), bandColor(1)) || near(P(150, 450), [255, 0, 0]), 'outside the blur is untouched');
+  const red = [229, 56, 59];
+  check(near(P(1200, 200), red), `box edge drawn (${P(1200, 200)})`);
+  check(near(P(600, 1000), red), `arrow drawn (${P(600, 1000)})`);
+  let ink = 0;
+  for (let y = 800; y < 850; y++) for (let x = 1000; x < 1220; x++) if (near(P(x, y), red)) ink++;
+  check(ink > 200, `text drawn (${ink} red pixels)`);
+  check(out.pdfBytes > 1000, 'cropped, marked-up PDF exports');
+  await ed.close();
+}
+
 await ctx.close();
 console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
 console.log(`Images and downloads: ${OUT}`);

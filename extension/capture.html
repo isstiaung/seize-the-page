@@ -20,7 +20,9 @@
         <button data-action="alt"></button>
         <button data-action="pdf">PDF</button>
         <button data-action="copy" title="Copy (⌘/Ctrl+C)">Copy</button>
+        <span id="drag" class="drag button" draggable="true" title="Drag the image into a folder or another app">Drag out</span>
         <span class="sep" aria-hidden="true"></span>
+        <button data-action="edit" id="edit" aria-pressed="false" title="Crop, blur and mark up (E)">Edit</button>
         <button data-action="zoom" id="zoom" aria-pressed="false">Actual size</button>
         <button data-action="delete" class="quiet">Delete</button>
         <span class="sep" aria-hidden="true"></span>
@@ -29,6 +31,25 @@
       <a class="button" href="options.html">Options</a>
     </div>
   </header>
+
+  <div id="tools" class="tools" role="toolbar" aria-label="Edit" hidden>
+    <button data-tool="crop" title="Crop (C)">Crop</button>
+    <button data-tool="blur" title="Blur: hide emails, names, numbers (B)">Blur</button>
+    <button data-tool="highlight" title="Highlight (H)">Highlight</button>
+    <button data-tool="box" title="Box (R)">Box</button>
+    <button data-tool="arrow" title="Arrow (A)">Arrow</button>
+    <button data-tool="text" title="Text: click where it goes (T)">Text</button>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="swatches"></span>
+    <span class="sep" aria-hidden="true"></span>
+    <button data-edit="undo" title="Undo (⌘/Ctrl+Z)">Undo</button>
+    <button data-edit="redo" title="Redo (⇧⌘/Ctrl+Z)">Redo</button>
+    <button data-edit="delete" title="Delete the selected mark (Delete)">Delete mark</button>
+    <button data-edit="clear" class="quiet" title="Remove the crop and every mark">Reset</button>
+    <span class="spacer"></span>
+    <span class="hint">Edits are saved as you go. The original capture is kept.</span>
+    <button data-action="edit" class="primary">Done</button>
+  </div>
 
   <div id="notice" class="notice" hidden></div>
   <main id="stage" class="stage fit"></main>
