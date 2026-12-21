@@ -13,6 +13,7 @@ fs.rmSync(zip, { force: true });
 // The zip unpacks into a seize-the-page/ folder, ready for "Load unpacked".
 const stage = fs.mkdtempSync(path.join(dist, '.stage-'));
 fs.cpSync(path.join(root, 'extension'), path.join(stage, 'seize-the-page'), { recursive: true });
+fs.copyFileSync(path.join(root, 'LICENSE'), path.join(stage, 'seize-the-page', 'LICENSE'));
 execFileSync('zip', ['-qrX', zip, 'seize-the-page', '-x', '*.DS_Store'], { cwd: stage });
 fs.rmSync(stage, { recursive: true, force: true });
 console.log(path.relative(root, zip));

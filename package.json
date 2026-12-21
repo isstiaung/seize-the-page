@@ -2,6 +2,9 @@
   "name": "seize-the-page",
   "version": "0.5.1",
   "private": true,
+  "description": "Full-page screenshot extension for Chrome: capture, edit and export, without leaving your browser",
+  "license": "MIT",
+  "repository": "github:isstiaung/seize-the-page",
   "type": "module",
   "scripts": {
     "test": "node test/e2e.mjs",

@@ -1,14 +1,22 @@
 # Seize the Page
 
-*Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, no upsell, and nothing leaves your browser.
+*Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, and nothing leaves your browser.
+
+![A full-page capture open in the editor, with an arrow and note, a box, a highlight and a blurred email address](docs/editor.png)
+
+- **The whole page in one image**, even when headers stick, content loads as you scroll, or the page scrolls inside a panel.
+- **Capture one element**, capture after a countdown, or capture the page as a phone would show it.
+- **Crop, blur, highlight, box, arrow and text**, with the original always kept.
+- **PNG, JPG or PDF**, copy, or drag the image straight into another app.
+- **Cookie banners and chat bubbles** are left out of the picture.
 
 ## Install
 
-Chrome loads Seize the Page from a folder on your disk, so keep it in a dedicated folder that you never move or delete: `~/Extensions/seize-the-page`.
+It isn't on the Chrome Web Store, so you load it from a folder on your disk. Pick a folder you won't move or delete, such as `~/Extensions/seize-the-page`.
 
 1. Get the files into `~/Extensions/seize-the-page`, in one of two ways:
-   - **From a release:** download `seize-the-page-<version>.zip` from the repo's GitHub Releases and unzip it into `~/Extensions/` (it unpacks to a `seize-the-page/` folder).
-   - **From this repo:** run `npm run install-local`.
+   - **From a release:** download `seize-the-page-<version>.zip` from the [latest release](https://github.com/isstiaung/seize-the-page/releases/latest) and unzip it into `~/Extensions/` (it unpacks to a `seize-the-page/` folder).
+   - **From the code:** clone this repo and run `npm run install-local`.
 2. Open `chrome://extensions`. Seize the Page also works in Edge, Brave, Arc and other Chromium browsers, version 121+.
 3. Turn on **Developer mode** (top right).
 4. Click **Load unpacked** and choose `~/Extensions/seize-the-page`.
@@ -18,8 +26,6 @@ The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it s
 
 ### Update
 
-Installed it as **Tallshot** in `~/Extensions/tallshot`? Keep that folder: `npm run install-local` keeps updating it, and the ID, library and options carry over.
-
 1. Put the new files in the same folder: run `npm run install-local`, or unzip the new release over the old one.
 2. Click the **reload arrow** on Seize the Page's card in `chrome://extensions`.
 
@@ -28,7 +34,7 @@ Installed it as **Tallshot** in `~/Extensions/tallshot`? Keep that folder: `npm 
 ## Use
 
 - Click the toolbar button, or press **Alt+Shift+P** (change it at `chrome://extensions/shortcuts`).
-  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Set one for Seize the Page at `chrome://extensions/shortcuts`.
+  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Choose one for it on that same page.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
 - To stop early, click the Seize the Page button again. It keeps what it has captured so far.
 - More ways to capture, from the toolbar button's right-click menu, the right-click menu on any page, or keyboard shortcuts you set at `chrome://extensions/shortcuts`:
@@ -44,6 +50,8 @@ Installed it as **Tallshot** in `~/Extensions/tallshot`? Keep that folder: `npm 
   - **Actual size** (or click the image)
   - **Delete**
 - **All screenshots** (in the result tab, or right-click the toolbar button) lists every capture, with bulk download and delete. Captures stay on your computer until you delete them.
+
+![The All screenshots page with a full page, one element and a phone-width capture](docs/library.png)
 
 ## Options
 
@@ -93,9 +101,12 @@ Right-click the toolbar button and choose **Options**:
 - Infinite-scroll pages stop 10 screens past their original bottom (change it in Options), or when you click the button again. Ordinary long pages are captured in full, up to 1,000 screens.
 - Resizing the window's width mid-capture stops the capture. Changes in height (an infobar, the downloads bar) are fine.
 - Phone width lays the page out at phone size, but a site that serves a different page to phones (by checking the browser's name) still sends its desktop version.
+- Pages wider than the window are captured at the window's width, and content that scrolls inside an iframe shows only its visible part.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
 
-## Develop and release
+## Develop
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to send a change.
 
 ```sh
 npm install
@@ -104,7 +115,7 @@ npm test               # end-to-end test in headless Chromium
 npm run install-local  # copy extension/ to ~/Extensions/seize-the-page, then click reload in Chrome
 ```
 
-To release a new version:
+### Release a new version
 
 1. Run `npm run set-version 1.2.3`. It updates `extension/manifest.json`, `package.json` and `package-lock.json`.
 2. Open a pull request and merge it. CI runs the end-to-end test on every pull request.
@@ -119,6 +130,14 @@ The tag starts `.github/workflows/release.yml`. It:
 
 **Run workflow** on the Actions tab does a trial run that builds the zip as an artifact and publishes nothing.
 
-There is no Chrome Web Store listing. Chrome won't install a `.crx` from outside the store, so releases are zips that you load unpacked.
+Chrome won't install a `.crx` from outside the Web Store, so releases are zips that you load unpacked.
 
-The private key behind the pinned ID is at `~/.config/tallshot/tallshot.pem`, outside the repo (the folder keeps the app's old name, Tallshot). Unpacked installs don't need it, but keep it: it is the only way to make another build with the same ID. If Seize the Page ever goes to the Chrome Web Store, the store assigns its own ID. Put the store's public key in `"key"` at that point, so local builds and the store version share one ID and one library.
+The `"key"` in the manifest is a public key: it only fixes the extension's ID. The matching private key isn't in this repo, and nothing here needs it. If you publish your own fork, remove `"key"` so it gets an ID of its own.
+
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security or privacy problems [privately](SECURITY.md).
+
+## Licence
+
+[MIT](LICENSE).
