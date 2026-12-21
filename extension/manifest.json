@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Seize the Page — Full Page Screenshot",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv+1B+IEN2jOd5Hn4CKlkrg3U7lBKsIfr7ZMRSJV/3GTYAATw4dBlvDsqaOMsdhijFy4/m2N2J0MKXw+SI3fL6YL9CeejazQhmgipcuGIlxqdEPZfFgaCBcO1Xi5a+RjD7YswIJEEZt3aS3wmUTP+ZMjD1cgc/9gxfyfVCzrq/vFNHQjDDAY/J6FBHJ3JKg3Xkb65Kurz8gY1LPyqtJP+wcDqmPzNJiSEW+DDkesnNuvb2PKVU6V2ORLSgKQoErlGhtVuvw/4yA95K7HvT+DeSIAGX2zoQ4/vzn9M5lQSmh3yYXVtjixju47cNmbCPbE8JJV7TfzBpJhXmSmf36HV9QIDAQAB",
   "description": "Capture an entire web page as one image. No account, no ads, nothing leaves your browser.",
   "minimum_chrome_version": "121",

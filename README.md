@@ -73,7 +73,7 @@ Right-click the toolbar button and choose **Options**:
 - Pages that scroll an inner element rather than the window (mail, docs and chat apps, or `<body>` itself) are detected, and that element is captured.
 - Pages taller than a canvas can hold (about 13,000 CSS px at 2×) are split into several images. Downloads include every part, and Copy joins them.
 - `pdf.js` is a small PDF writer with no dependencies.
-- Edits are stored as data next to the capture (`edits.js`), never burned into it, and every export draws them fresh. Blur averages the area into flat squares, so the text underneath can't be recovered from the image.
+- Edits are stored as data next to the capture (`edits.js`), never burned into it, and every export draws them fresh. Blur covers the area with a pattern of squares that doesn't depend on what is underneath, so there is nothing in the exported image to recover the text from. PDFs also leave out links that touch a blur.
 - Phone width uses Chrome's own device emulation through the `debugger` API, and takes each frame from the emulated screen.
 
 ## Permissions

@@ -18,8 +18,9 @@ const MORE_SCREENS_MAX = 500;
 const HARD_MAX_FRAMES = 1000;
 const MAX_LINKS = 5000;
 const EXTENSION_ORIGIN = chrome.runtime.getURL('');
-// Phone-width captures: an iPhone 15-sized screen.
-const PHONE = { width: 393, height: 852, deviceScaleFactor: 3, mobile: true };
+// Phone-width captures: an iPhone 15-sized screen. Not "mobile": that mode
+// lays pages without a mobile viewport out at 980px and zooms them to fit.
+const PHONE = { width: 393, height: 852, deviceScaleFactor: 3, mobile: false };
 // How long the element picker waits for a click.
 const PICK_TIMEOUT_MS = 120_000;
 // Errors that mean "you cancelled": no error tab for these.
@@ -228,6 +229,7 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
     // Screens of newly loaded content captured so far, past the page's original bottom.
     let extraScreens = 0;
     let thumb = null;
+    let lastShot = null;
     let pickBox = null; // element captures: where the element is, CSS px
 
     const finishPart = async (part) => {
@@ -258,7 +260,12 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
       if (Math.abs(step.viewportWidth - info.viewportWidth) > 1) throw new Error('RESIZED');
       const frameH = step.frameHeight ?? crop.height;
 
-      const dataUrl = await shoot();
+      let dataUrl = await shoot();
+      // Exactly the previous screenshot, though the page has scrolled: on a
+      // busy computer Chrome can return the old picture. Take it again. (If it
+      // really is the same, a blank stretch say, nothing is lost but time.)
+      if (dataUrl === lastShot) dataUrl = await shoot();
+      lastShot = dataUrl;
       const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 
       if (!scale) {
@@ -321,6 +328,7 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
       }
     }
     if (!parts.length) throw new Error('NOTHING_CAPTURED');
+    if (pickBox && (pickBox.x * scale >= width - 1 || (pickBox.x + pickBox.w) * scale <= 1)) throw new Error('PICK_OFFSCREEN');
     while (blobs.length < parts.length) await finishPart(parts[blobs.length]);
 
     const record = {
@@ -349,8 +357,8 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
       const crop = {
         x,
         y,
-        w: Math.max(1, Math.min(width - x, Math.round(pickBox.w * scale))),
-        h: Math.max(1, Math.min(drawnBottom - y, Math.round(pickBox.h * scale))),
+        w: Math.max(1, Math.min(width, Math.round((pickBox.x + pickBox.w) * scale)) - x),
+        h: Math.max(1, Math.min(drawnBottom, Math.round((pickBox.y + pickBox.h) * scale)) - y),
       };
       if (crop.w < width || crop.h < drawnBottom) {
         record.edits = { crop, shapes: [] };
@@ -366,9 +374,20 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
 // Phone width: Chrome's own device emulation (the debugger API, which shows
 // Chrome's "started debugging this browser" bar while it runs). Screenshots
 // come from the emulated screen itself.
+// If the worker died during a phone capture, its tab is still phone-sized: let
+// go of it when the worker starts again. (Detaching fails harmlessly on tabs
+// some other tool is attached to.)
+const leftovers = (async () => {
+  if (!chrome.debugger) return;
+  for (const t of await chrome.debugger.getTargets()) {
+    if (t.attached && t.tabId) await chrome.debugger.detach({ tabId: t.tabId }).catch(() => {});
+  }
+})().catch(() => {});
+
 async function withPhone(tabId, run) {
   const target = { tabId };
   const send = (method, params) => chrome.debugger.sendCommand(target, method, params);
+  await leftovers;
   try {
     await chrome.debugger.attach(target, '1.3');
   } catch (err) {
@@ -517,6 +536,9 @@ function explain(msg, tab) {
   }
   if (msg === 'PICK_GONE') {
     return { code: 'changed', text: 'The part you picked disappeared from the page before it could be captured. Try again.' };
+  }
+  if (msg === 'PICK_OFFSCREEN') {
+    return { code: 'offscreen', text: 'The part you picked sits outside the visible page. Scroll it into view, then try again.' };
   }
   if (msg === 'DEBUGGER_BUSY') {
     return { code: 'debugger', text: 'Close DevTools on this page, then capture at phone width again. Chrome lets only one tool emulate a phone at a time.' };

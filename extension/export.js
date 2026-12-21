@@ -76,7 +76,10 @@ export async function exportPdf(capture, settings) {
   slicePx = Math.min(slicePx, CANVAS_MAX_SIDE);
 
   const stamp = settings.pdfStamp ? stampText(capture, pageW) : null;
-  const links = settings.pdfLinks ? capture.links || [] : [];
+  // A link under a blur would give away what the blur hides.
+  const blurs = (capture.edits?.shapes || []).filter((b) => b.type === 'blur');
+  const blurred = (l) => blurs.some((b) => l.x * s < b.x + b.w && (l.x + l.w) * s > b.x && l.y * s < b.y + b.h && (l.y + l.h) * s > b.y);
+  const links = settings.pdfLinks ? (capture.links || []).filter((l) => !blurred(l)) : [];
   const pages = [];
 
   const smart = !!paper && settings.smartBreaks !== false;
@@ -199,6 +202,26 @@ export async function makeThumbnail(source, sourceHeight) {
   ctx.drawImage(bitmap, 0, 0, bitmap.width, h / k, 0, 0, w, h);
   if (source instanceof Blob) bitmap.close();
   return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+}
+
+// The library's thumbnail for an edited capture: cropped and marked up like
+// its exports, so it never shows what a blur or crop hides.
+export async function makeEditedThumbnail(capture) {
+  const src = new Source(capture);
+  await src.init();
+  try {
+    const k = Math.min(2, 480 / src.width);
+    const h = Math.min(src.height, 360 / k);
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(src.width * k)), Math.max(1, Math.round(h * k)));
+    const ctx = context2d(canvas);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    await src.draw(ctx, 0, h, k);
+    return await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
+  } finally {
+    src.close();
+  }
 }
 
 async function toJpeg(blob) {

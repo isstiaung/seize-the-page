@@ -1,9 +1,9 @@
-import { getCapture, deleteCapture, saveEdits } from './db.js';
+import { getCapture, deleteCapture, saveEdits, editsChannel } from './db.js';
 import { getSettings } from './settings.js';
 import { exportImages, exportPdf, exportClipboard } from './export.js';
 import { saveFiles } from './save.js';
 import { createEditor } from './editor.js';
-import { outputRect } from './edits.js';
+import { hasEdits, outputRect } from './edits.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -58,32 +58,25 @@ async function init() {
   // The page images stacked on a sheet, with the editor's layers on top.
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
-  const parts = [];
-  let top = 0;
-  for (let i = 0; i < capture.parts.length; i++) {
+  for (const blob of capture.parts) {
     const img = new Image();
-    img.src = URL.createObjectURL(capture.parts[i]);
+    img.src = URL.createObjectURL(blob);
     img.alt = capture.parts.length > 1 ? 'Part of the page screenshot' : 'Page screenshot';
     img.draggable = false;
     img.addEventListener('click', () => !editor?.editing && toggleZoom());
     sheet.append(img);
-    const height = capture.partHeights?.[i];
-    parts.push({ img, top, height });
-    top += height ?? 0;
   }
-  // Older captures don't record part heights: read them from the images.
-  await Promise.all(parts.map((p) => p.img.decode().catch(() => {})));
-  if (parts.some((p) => p.height === undefined)) {
-    let y = 0;
-    for (const p of parts) {
-      p.top = y;
-      p.height = p.img.naturalHeight;
-      y += p.height;
-    }
-  }
+  await Promise.all([...sheet.children].map((img) => img.decode().catch(() => {})));
+  // Chrome's own "Copy image" and "Save image as" would take the original,
+  // with whatever a blur or crop hides.
+  sheet.addEventListener('contextmenu', (e) => {
+    if (e.target.matches('textarea') || !hasEdits(capture.edits)) return;
+    e.preventDefault();
+    toast('Use Copy or Download above to include your edits.');
+  });
   $('stage').append(sheet);
   sizeSheet();
-  editor = createEditor({ sheet, capture, parts, onChange: editsChanged });
+  editor = createEditor({ sheet, capture, onChange: editsChanged });
   $('capture-actions').hidden = false;
   if (params.get('edit') === '1') setEditing(true);
 }
@@ -94,14 +87,32 @@ function showSize() {
   $('size').textContent = `${Math.round(r.w / capture.scale)} × ${Math.round(r.h / capture.scale)}${cropped ? ' (cropped)' : ''}`;
 }
 
-let saveTimer;
+// Every change is saved straight away, one after the other.
+let saving = Promise.resolve();
+let unsaved = 0;
 function editsChanged(edits) {
+  if (!capture) return;
+  const { id } = capture;
   capture.edits = edits;
   showSize();
-  dragFile = null;
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveEdits(capture.id, edits).catch((err) => toast(`Couldn't save edits: ${err.message}`)), 300);
+  dropDragFile();
+  unsaved++;
+  saving = saving
+    .then(() => saveEdits(id, edits))
+    .catch((err) => toast(`Couldn't save edits: ${err.message}`))
+    .finally(() => unsaved--);
 }
+addEventListener('beforeunload', (e) => unsaved && e.preventDefault());
+
+// The same capture edited or deleted in another tab.
+editsChannel.onmessage = ({ data }) => {
+  if (!capture || data.id !== capture.id) return;
+  if (data.deleted) return showDeleted();
+  capture.edits = data.edits;
+  showSize();
+  dropDragFile();
+  editor?.load(data.edits);
+};
 
 function setEditing(on) {
   // The toolbar sticks just under the header, whatever height it wrapped to.
@@ -115,12 +126,26 @@ function setEditing(on) {
 // made when the pointer comes near the handle.
 let dragFile = null;
 let dragMaking = null;
-async function makeDragFile() {
-  if (dragFile || dragMaking) return dragMaking;
-  dragMaking = (async () => {
-    const [file] = await exportImages(capture, settings);
-    const type = file.name.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
-    dragFile = { url: URL.createObjectURL(file.blob), name: file.name, type };
+let dragVersion = 0;
+// Anything that changes the image makes the prepared file outdated, including
+// one still being made.
+function dropDragFile() {
+  dragVersion++;
+  const old = dragFile;
+  dragFile = null;
+  // A drop that just happened may still be reading it.
+  if (old) setTimeout(() => URL.revokeObjectURL(old.url), 60_000);
+}
+function makeDragFile() {
+  if (dragFile) return Promise.resolve();
+  dragMaking ??= (async () => {
+    while (!dragFile && capture) {
+      const version = dragVersion;
+      const [file] = await exportImages(capture, settings);
+      if (version !== dragVersion) continue;
+      const type = file.name.endsWith('.jpg') ? 'image/jpeg' : 'image/png';
+      dragFile = { url: URL.createObjectURL(file.blob), name: file.name, type };
+    }
   })().finally(() => (dragMaking = null));
   return dragMaking;
 }
@@ -137,7 +162,7 @@ $('drag').addEventListener('dragstart', (e) => {
   e.dataTransfer.setData('DownloadURL', `${dragFile.type}:${dragFile.name}:${dragFile.url}`);
   e.dataTransfer.setData('text/uri-list', dragFile.url);
   const img = document.querySelector('.sheet img');
-  if (img) e.dataTransfer.setDragImage(img, 20, 20);
+  if (img && !hasEdits(capture.edits)) e.dataTransfer.setDragImage(img, 20, 20);
   if (capture.parts.length > 1 && !capture.edits?.crop) toast('Dragging the first of the images. Download gets all of them.');
 });
 
@@ -151,6 +176,7 @@ function labelButtons() {
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'sync') return;
   settings = await getSettings();
+  dropDragFile();
   if (capture) labelButtons();
 });
 
@@ -167,14 +193,22 @@ const actions = {
   zoom: toggleZoom,
   edit: () => setEditing(!editor.editing),
   async delete() {
+    await saving;
     await deleteCapture(capture.id);
     window.close();
     // window.close() is ignored when the tab has history; show the gap instead.
-    showError('This screenshot was deleted.', 'missing');
-    $('stage').replaceChildren();
-    $('capture-actions').hidden = true;
+    showDeleted();
   },
 };
+
+function showDeleted() {
+  editor?.setEditing(false);
+  capture = null;
+  dropDragFile();
+  showError('This screenshot was deleted.', 'missing');
+  $('stage').replaceChildren();
+  $('capture-actions').hidden = true;
+}
 
 async function save(makeFiles, opts) {
   const files = await makeFiles();
