@@ -88,6 +88,16 @@ chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'seize-the-page-capture') port.disconnect();
 });
 
+// Edits from result tabs, saved one at a time in the order they were made.
+let editQueue = Promise.resolve();
+chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.type !== 'save-edits' || sender.id !== chrome.runtime.id) return;
+  editQueue = editQueue
+    .then(() => saveEdits(msg.id, msg.edits, msg.from))
+    .then(() => respond({}), (err) => respond({ error: String(err?.message || err) }));
+  return true;
+});
+
 // Other ways to capture, from the toolbar button's menu, the page's
 // right-click menu, and keyboard shortcuts (set at chrome://extensions/shortcuts).
 const delayTitle = (n) => `Capture in ${n} second${n === 1 ? '' : 's'}`;
@@ -262,11 +272,19 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
 
       let dataUrl = await shoot();
       // Exactly the previous screenshot, though the page has scrolled: on a
-      // busy computer Chrome can return the old picture. Take it again. (If it
-      // really is the same, a blank stretch say, nothing is lost but time.)
-      if (dataUrl === lastShot) dataUrl = await shoot();
+      // busy computer Chrome can return the old picture, even several times.
+      // Take it again until it changes. A blank stretch can really be the
+      // same, so that gets fewer tries.
+      let bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      if (dataUrl === lastShot) {
+        for (let tries = isBlank(bitmap) ? 2 : 5; tries > 0 && dataUrl === lastShot; tries--) {
+          await sleep(250);
+          dataUrl = await shoot();
+        }
+        bitmap.close();
+        bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      }
       lastShot = dataUrl;
-      const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
 
       if (!scale) {
         // devicePixelRatio is exact; the bitmap width is rounded. Prefer the
@@ -369,6 +387,14 @@ async function runCapture(tab, control, opts = {}, shoot = () => captureVisible(
   } finally {
     await exec(pageRestore, [token]).catch(() => {});
   }
+}
+
+// Whether a screenshot is one flat colour.
+function isBlank(bitmap) {
+  const ctx = context2d(new OffscreenCanvas(64, 64));
+  ctx.drawImage(bitmap, 0, 0, 64, 64);
+  const px = new Uint32Array(ctx.getImageData(0, 0, 64, 64).data.buffer);
+  return px.every((v) => v === px[0]);
 }
 
 // Phone width: Chrome's own device emulation (the debugger API, which shows

@@ -1,4 +1,4 @@
-import { getCapture, deleteCapture, saveEdits, editsChannel } from './db.js';
+import { getCapture, deleteCapture, editsChannel } from './db.js';
 import { getSettings } from './settings.js';
 import { exportImages, exportPdf, exportClipboard } from './export.js';
 import { saveFiles } from './save.js';
@@ -87,7 +87,9 @@ function showSize() {
   $('size').textContent = `${Math.round(r.w / capture.scale)} × ${Math.round(r.h / capture.scale)}${cropped ? ' (cropped)' : ''}`;
 }
 
-// Every change is saved straight away, one after the other.
+// Every change goes straight to the service worker, which saves them in order
+// and finishes even if this tab closes the next moment.
+const ME = crypto.randomUUID();
 let saving = Promise.resolve();
 let unsaved = 0;
 function editsChanged(edits) {
@@ -97,8 +99,10 @@ function editsChanged(edits) {
   showSize();
   dropDragFile();
   unsaved++;
-  saving = saving
-    .then(() => saveEdits(id, edits))
+  const sent = chrome.runtime.sendMessage({ type: 'save-edits', id, edits, from: ME }).then((res) => {
+    if (res?.error) throw new Error(res.error);
+  });
+  saving = Promise.all([saving, sent])
     .catch((err) => toast(`Couldn't save edits: ${err.message}`))
     .finally(() => unsaved--);
 }
@@ -106,7 +110,7 @@ addEventListener('beforeunload', (e) => unsaved && e.preventDefault());
 
 // The same capture edited or deleted in another tab.
 editsChannel.onmessage = ({ data }) => {
-  if (!capture || data.id !== capture.id) return;
+  if (!capture || data.id !== capture.id || data.from === ME) return;
   if (data.deleted) return showDeleted();
   capture.edits = data.edits;
   showSize();

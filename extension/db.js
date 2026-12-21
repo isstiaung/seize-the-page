@@ -54,19 +54,19 @@ export async function getCapture(id) {
   return record;
 }
 
-// Tells other open pages about new edits ({ id, edits }) and deleted captures
+// Tells open pages about new edits ({ id, edits, from }) and deleted captures
 // ({ id, deleted }), so none of them exports or saves an outdated version.
 export const editsChannel = new BroadcastChannel('seize-the-page-edits');
 
 // Saves only while the capture still exists, so a late save can't leave
 // edits behind after a delete.
-export async function saveEdits(id, edits) {
+export async function saveEdits(id, edits, from) {
   await run('readwrite', (tx) => {
     tx.objectStore(STORE).getKey(id).onsuccess = (e) => {
       if (e.target.result !== undefined) tx.objectStore(EDITS).put(edits, id);
     };
   }, [STORE, EDITS]);
-  editsChannel.postMessage({ id, edits });
+  editsChannel.postMessage({ id, edits, from });
 }
 
 export async function deleteCapture(id) {
