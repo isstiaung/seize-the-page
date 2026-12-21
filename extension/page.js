@@ -16,7 +16,7 @@ export function pagePick() {
   window.__seizePickCancel?.();
   return new Promise((resolve) => {
     const host = document.createElement('div');
-    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;cursor:crosshair';
     const shadow = host.attachShadow({ mode: 'closed' });
     shadow.innerHTML = `<style>
       .box{position:fixed;border:2px solid #4f7cff;background:rgb(79 124 255/.14);border-radius:3px;box-sizing:border-box;transition:all 70ms ease-out}
@@ -39,8 +39,28 @@ export function pagePick() {
       e.stopPropagation();
       e.stopImmediatePropagation();
     };
-    const onMove = (e) => {
+    // The host covers the page, so frames can't swallow the pointer or the
+    // click. Step aside for a moment to see what is underneath.
+    const under = (e) => {
+      host.style.setProperty('pointer-events', 'none');
       const el = document.elementFromPoint(e.clientX, e.clientY);
+      host.style.removeProperty('pointer-events');
+      return el;
+    };
+    // The wheel over the host moves only the page: pass it on to an inner
+    // scroller when there is one under the pointer.
+    const onWheel = (e) => {
+      if (e.ctrlKey) return;
+      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1);
+      for (let n = under(e); n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        if (!/auto|scroll|overlay/.test(getComputedStyle(n).overflowY)) continue;
+        const was = n.scrollTop;
+        n.scrollBy({ top: dy, behavior: 'instant' });
+        if (n.scrollTop !== was) return e.preventDefault();
+      }
+    };
+    const onMove = (e) => {
+      const el = under(e);
       if (!el || el === current || el === document.documentElement || narrower.includes(el)) return;
       narrower.length = 0;
       show(el);
@@ -66,11 +86,21 @@ export function pagePick() {
       }
     };
     const onScroll = () => current && show(current);
-    const events = [['pointermove', onMove], ['click', onClick], ['mousedown', onClick], ['mouseup', onClick], ['pointerdown', onClick], ['pointerup', onClick], ['keydown', onKey], ['scroll', onScroll]];
-    for (const [type, fn] of events) addEventListener(type, fn, true);
+    const events = [['pointermove', onMove], ['click', onClick], ['mousedown', onClick], ['mouseup', onClick], ['pointerdown', onClick], ['pointerup', onClick], ['keydown', onKey], ['scroll', onScroll], ['wheel', onWheel]];
+    for (const [type, fn] of events) addEventListener(type, fn, { capture: true, passive: false });
+    window.focus();
+    // The port closes if the extension's worker stops: don't leave the picker up.
+    let port;
+    try {
+      port = chrome.runtime.connect({ name: 'seize-the-page-capture' });
+      port.onDisconnect.addListener(() => finish(null));
+    } catch {}
     const finish = (el) => {
       for (const [type, fn] of events) removeEventListener(type, fn, true);
       host.remove();
+      try {
+        port?.disconnect();
+      } catch {}
       delete window.__seizePickCancel;
       window.__seizePick = el;
       resolve(!!el);
@@ -116,6 +146,8 @@ export function pagePrepare(token, opts = {}) {
     seenLinks: new WeakSet(),
     scrollX: window.scrollX,
     scrollY: window.scrollY,
+    left: 0, // where the window sits sideways during the capture
+    outer: [], // [element, left, top] of scrollers moved to bring things into view
     el: null,
     elScrollTop: 0,
     minScroll: 0,
@@ -145,6 +177,7 @@ export function pagePrepare(token, opts = {}) {
     }
     state.restore = [];
     if (state.el) state.el.scrollTop = state.elScrollTop;
+    for (const [el, left, top] of state.outer) el.scrollTo({ left, top, behavior: 'instant' });
     window.scrollTo({ left: state.scrollX, top: state.scrollY, behavior: 'instant' });
     try {
       state.port?.disconnect();
@@ -171,40 +204,60 @@ export function pagePrepare(token, opts = {}) {
   }
   setStyle(doc, 'scrollbar-width', 'none');
 
-  // Cookie banners, consent walls and chat widgets. Known tools are hidden
-  // wherever they are; anything else only when it floats over the page
-  // (fixed or sticky) and says what it is in its id, class, label or text.
+  // Cookie banners, consent walls and chat widgets. When in doubt, leave it:
+  // a banner in the picture is better than a page with a hole in it.
   if (opts.hideOverlays) {
     const VENDORS = [
       '#onetrust-consent-sdk', '#onetrust-banner-sdk', '#CybotCookiebotDialog', '#CybotCookiebotDialogBodyUnderlay',
       '#didomi-host', '#didomi-notice', '#truste-consent-track', '#truste-consent-content', '.truste_overlay',
       '#qc-cmp2-container', '[id^="sp_message_container"]', '.osano-cm-window', '#termly-code-snippet-support',
       '#usercentrics-root', '#iubenda-cs-banner', '#cookie-law-info-bar', '.cky-consent-container', '#cmplz-cookiebanner-container',
-      '.fc-consent-root', '#ccc', '.cc-window', '.cc-banner', '#cookiescript_injected', '#axeptio_overlay', '#klaro',
+      '.fc-consent-root', '#cookiescript_injected', '#axeptio_overlay',
       '#intercom-container', '.intercom-lightweight-app', '#intercom-frame', '#drift-widget-container', '#drift-frame-controller',
-      '.crisp-client', '#hubspot-messages-iframe-container', '#launcher', '#webWidget', '#tidio-chat', '#chat-widget-container',
-      '#fc_frame', '#freshworks-container', '.olark-launch-button', '#olark-wrapper', '#tawkchat-container', '.zopim',
-      '#beacon-container', '.helpcrunch-iframe-wrapper', '#lc_chat_layout', '#livechat-compact-container',
+      '.crisp-client', '#hubspot-messages-iframe-container', '#tidio-chat',
+      '#freshworks-container', '.olark-launch-button', '#olark-wrapper', '#tawkchat-container', '.zopim',
+      '.helpcrunch-iframe-wrapper', '#livechat-compact-container',
     ];
+    // Names other sites could use for something else: only what floats.
+    const GENERIC = '#ccc, .cc-window, .cc-banner, #klaro, #launcher, #webWidget, #chat-widget-container, #fc_frame, #beacon-container, #lc_chat_layout';
     // Not "cmp": Adobe's component library prefixes ordinary headers with it.
     const WORDS = /(^|[^a-z])(cookie|consent|gdpr|ccpa|privacy-?(banner|notice|bar)|chat-?(widget|launcher|bubble|button)|messenger-?(launcher|button)|live-?chat|newsletter-?(modal|popup))/i;
+    // What the buttons of a cookie notice say.
+    const ACTION = /^(accept|agree|i agree|allow|reject|decline|deny|refuse|got it|ok(ay)?$|i understand|understood|only necessary|necessary only|manage (cookies|preferences|choices|options)|cookie (settings|preferences))/i;
+    const PAGE_PARTS = 'main, article, nav, [role=main], [role=navigation]';
     const hide = (el) => !el.contains(pick) && setStyle(el, 'display', 'none');
-    for (const sel of VENDORS) {
-      for (const el of document.querySelectorAll(sel)) hide(el);
+    const floats = (el) => /fixed|sticky/.test(getComputedStyle(el).position);
+    const asksConsent = (el, text) =>
+      /\b(cookies?|consent)\b/i.test(text) &&
+      [...el.querySelectorAll('button, a, [role=button], input[type=button], input[type=submit]')].some((b) => ACTION.test((b.textContent || b.value || '').trim()));
+    // The page itself, or a piece of it, whatever its class names say.
+    const isContent = (el, text) => {
+      if (el === body || el.matches('header, nav, main, article, [role=main], [role=navigation], [role=banner]') || el.querySelector(PAGE_PARTS)) return true;
+      const r = el.getBoundingClientRect();
+      if (r.width < innerWidth * 0.6 || r.height < innerHeight * 0.6) return false;
+      // Big enough to be the page. An empty backdrop is not; neither is a
+      // consent wall, which talks about little else.
+      if (!text && !el.querySelector('img, video, canvas, svg, iframe')) return false;
+      const mentions = (text.match(/cookie|consent|privacy|partners/gi) || []).length;
+      return !(mentions >= 2 && mentions * 250 >= text.length && asksConsent(el, text));
+    };
+    for (const el of document.querySelectorAll(VENDORS.join(','))) {
+      if (!el.querySelector('main, article, [role=main]')) hide(el);
+    }
+    for (const el of document.querySelectorAll(GENERIC)) {
+      for (const n of [el, ...el.querySelectorAll('*')]) if (floats(n) && !n.querySelector(PAGE_PARTS)) hide(n);
     }
     for (const el of document.querySelectorAll('body *')) {
-      const pos = getComputedStyle(el).position;
-      if (pos !== 'fixed' && pos !== 'sticky') continue;
-      if (el.contains(pick) || pick?.contains(el)) continue;
+      if (!floats(el) || el.contains(pick) || pick?.contains(el)) continue;
+      const text = el.textContent.trim();
+      if (isContent(el, text)) continue;
       const label = `${el.id} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('aria-label') || ''}`;
-      const text = el.textContent.length < 2000 ? el.textContent : '';
       const r = el.getBoundingClientRect();
-      const bar = r.height < innerHeight * 0.6 || r.width < innerWidth * 0.6;
       // A small button parked in a bottom corner that talks about chat or help.
       const corner = r.width <= 160 && r.height <= 160 && r.bottom > innerHeight - 200 && (r.left < 200 || r.right > innerWidth - 200);
-      if (WORDS.test(label) || (bar && /\b(cookies?|consent)\b/i.test(text) && el.querySelector('button, a, [role=button]'))) hide(el);
+      if (WORDS.test(label) || (text.length < 2000 && asksConsent(el, text))) hide(el);
       else if (corner && /chat|messag|support|help|assistant|contact/i.test(label)) hide(el);
-      else if (el.tagName === 'IFRAME' && /chat|messenger|intercom|drift|zendesk|crisp|hubspot|tawk|tidio/i.test(`${el.title} ${el.src} ${el.id}`)) hide(el);
+      else if (el.tagName === 'IFRAME' && r.height < innerHeight * 0.9 && /chat|messenger|intercom|drift|zendesk|crisp|hubspot|tawk|tidio/i.test(`${el.title} ${el.src} ${el.id}`)) hide(el);
     }
   }
 
@@ -256,11 +309,44 @@ export function pagePrepare(token, opts = {}) {
     }
   }
 
+  // Scrolls whatever is around the scroller so that all of it shows, and
+  // shortens it if it is taller than the window: rows that stay below the
+  // window's edge would be missing from the end of the image.
+  const bringIntoView = (el) => {
+    const from = pick || el;
+    for (let n = from.parentElement; n && n !== doc; n = n.parentElement) {
+      if (n !== el && n !== root && (n.scrollTop || n.scrollLeft || n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1)) {
+        state.outer.push([n, n.scrollLeft, n.scrollTop]);
+      }
+    }
+    if (pick && el.scrollWidth > el.clientWidth + 1) state.outer.push([el, el.scrollLeft, el.scrollTop]);
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) {
+      el.scrollIntoView({ block: r.height > innerHeight ? 'start' : 'nearest', inline: 'nearest', behavior: 'instant' });
+    }
+    if (pick) {
+      // Sideways inside the scroller, show the element from its left edge.
+      const p = pick.getBoundingClientRect();
+      const e = el.getBoundingClientRect();
+      if (p.left < e.left || p.right > e.right) el.scrollLeft += p.left - e.left - el.clientLeft;
+    }
+    const top = el.getBoundingClientRect().top + el.clientTop;
+    const visible = innerHeight - Math.max(0, top);
+    if (el.clientHeight - visible > 1 && visible > 100) {
+      const extra = getComputedStyle(el).boxSizing === 'border-box'
+        ? el.offsetHeight - el.clientHeight
+        : -(parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom));
+      setStyle(el, 'min-height', '0');
+      setStyle(el, 'max-height', `${Math.floor(visible + extra)}px`);
+    }
+  };
+
   let crop;
   if (best && best !== root) {
     const el = best;
     state.el = el;
     state.elScrollTop = el.scrollTop;
+    bringIntoView(el);
     setStyle(el, 'scroll-behavior', 'auto');
     setStyle(el, 'scroll-snap-type', 'none');
     setStyle(el, 'overflow-anchor', 'none');
@@ -271,17 +357,30 @@ export function pagePrepare(token, opts = {}) {
     el.scrollTop = -1;
     if (el.scrollTop < 0) state.minScroll = -(el.scrollHeight - el.clientHeight);
     el.scrollTop = start;
+    // The part of the scroller that is really on screen.
     const r = el.getBoundingClientRect();
     const x = Math.max(0, r.left + el.clientLeft);
     const y = Math.max(0, r.top + el.clientTop);
     crop = {
       x,
       y,
-      width: Math.min(el.clientWidth, innerWidth - x),
-      height: Math.min(el.clientHeight, innerHeight - y),
+      width: Math.min(r.left + el.clientLeft + el.clientWidth, innerWidth) - x,
+      height: Math.min(r.top + el.clientTop + el.clientHeight, innerHeight) - y,
     };
+    if (crop.width < 1 || crop.height < 1) {
+      state.restoreAll();
+      return { error: 'PICK_OFFSCREEN' };
+    }
   } else {
     crop = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    if (pick) {
+      // Keep the window sideways where the element shows.
+      window.scrollTo({ left: 0, top: window.scrollY, behavior: 'instant' });
+      if (pick.getBoundingClientRect().right > innerWidth) {
+        window.scrollBy({ left: pick.getBoundingClientRect().left, behavior: 'instant' });
+      }
+      state.left = window.scrollX;
+    }
   }
   state.crop = crop;
 
@@ -312,7 +411,8 @@ export async function pageStep(token, allowMore = true) {
   // The window can get shorter or taller mid-capture (an infobar, the
   // downloads bar). Frames follow its current height.
   const measureHeight = () => {
-    crop.height = state.el ? Math.min(state.el.clientHeight, innerHeight - crop.y) : innerHeight;
+    if (!state.el) crop.height = innerHeight;
+    else crop.height = Math.min(state.el.getBoundingClientRect().top + state.el.clientTop + state.el.clientHeight, innerHeight) - crop.y;
   };
   measureHeight();
   const root = document.scrollingElement || document.documentElement;
@@ -321,11 +421,13 @@ export async function pageStep(token, allowMore = true) {
   const getScroll = () => (state.el ? state.el.scrollTop : window.scrollY);
   const setScroll = (y) => {
     if (state.el) state.el.scrollTop = y;
-    else window.scrollTo({ left: 0, top: y, behavior: 'instant' });
+    else window.scrollTo({ left: state.left, top: y, behavior: 'instant' });
   };
-  // requestAnimationFrame stalls in hidden tabs; never wait on it forever.
+  // Resolves once the page has painted. requestAnimationFrame stalls in
+  // hidden tabs, so never wait on it forever; but on a busy computer a paint
+  // can take a while, and going on without it repeats the previous frame.
   const frame = () => new Promise((r) => {
-    const t = setTimeout(r, 100);
+    const t = setTimeout(r, document.visibilityState === 'visible' ? 1500 : 100);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       clearTimeout(t);
       r();
@@ -539,12 +641,28 @@ export async function pageStep(token, allowMore = true) {
   state.lastScrollHeight = scroller.scrollHeight;
   const maxScroll = () => state.minScroll + scroller.scrollHeight - (state.el ? state.el.clientHeight : root.clientHeight);
   let done = after >= maxScroll() - 1;
-  // Where the element sits in the image (CSS px), measured in the first frame.
+  // Where the element sits in the image (CSS px). Its top is measured in the
+  // first frame; its bottom every time, since it can grow as it loads.
   if (first && state.pick) {
     const r = state.pick.getBoundingClientRect();
     state.pickBox = { x: r.left - crop.x, y: r.top - crop.y, w: r.width, h: r.height };
   }
-  if (state.pickBox && state.offset + crop.height >= state.pickBox.y + state.pickBox.h - 0.5) done = true;
+  if (state.pickBox) {
+    const box = state.pickBox;
+    const reached = () => {
+      if (state.pick.isConnected) {
+        const bottom = state.offset + state.pick.getBoundingClientRect().bottom - crop.y;
+        if (bottom > box.y) box.h = bottom - box.y;
+      }
+      return after >= maxScroll() - 1 || state.offset + crop.height >= box.y + box.h - 0.5;
+    };
+    done = reached();
+    // Give the end of a long element a moment to load more.
+    for (let i = 0; i < 3 && done && allowMore && box.h > crop.height; i++) {
+      await sleep(150);
+      done = reached();
+    }
+  }
   // Feeds that only fetch when you near the bottom need a moment to load.
   if (done && allowMore && !state.pick) {
     const height = scroller.scrollHeight;
@@ -552,6 +670,13 @@ export async function pageStep(token, allowMore = true) {
       await sleep(200);
       if (scroller.scrollHeight > height + 1) done = after >= maxScroll() - 1;
     }
+  }
+  // Something loaded while waiting: let it paint before the screenshot, or
+  // this frame would show the page from before.
+  if (Math.abs(scroller.scrollHeight - state.lastScrollHeight) > 1) {
+    await frame();
+    await settle();
+    await sleep(60);
   }
   return {
     token,

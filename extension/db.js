@@ -54,12 +54,28 @@ export async function getCapture(id) {
   return record;
 }
 
-export const saveEdits = (id, edits) => run('readwrite', (s) => s.put(edits, id), EDITS);
+// Tells open pages about new edits ({ id, edits, from }) and deleted captures
+// ({ id, deleted }), so none of them exports or saves an outdated version.
+export const editsChannel = new BroadcastChannel('seize-the-page-edits');
 
-export const deleteCapture = (id) => run('readwrite', (tx) => {
-  tx.objectStore(STORE).delete(id);
-  tx.objectStore(EDITS).delete(id);
-}, [STORE, EDITS]);
+// Saves only while the capture still exists, so a late save can't leave
+// edits behind after a delete.
+export async function saveEdits(id, edits, from) {
+  await run('readwrite', (tx) => {
+    tx.objectStore(STORE).getKey(id).onsuccess = (e) => {
+      if (e.target.result !== undefined) tx.objectStore(EDITS).put(edits, id);
+    };
+  }, [STORE, EDITS]);
+  editsChannel.postMessage({ id, edits, from });
+}
+
+export async function deleteCapture(id) {
+  await run('readwrite', (tx) => {
+    tx.objectStore(STORE).delete(id);
+    tx.objectStore(EDITS).delete(id);
+  }, [STORE, EDITS]);
+  editsChannel.postMessage({ id, deleted: true });
+}
 
 // Newest first, each with its edits attached.
 export async function listCaptures() {
@@ -75,6 +91,11 @@ export async function listCaptures() {
       c.continue();
     };
   }, [STORE, EDITS]);
-  for (const r of all) if (edits.has(r.id)) r.edits = edits.get(r.id);
+  for (const r of all) {
+    if (edits.has(r.id)) r.edits = edits.get(r.id);
+    edits.delete(r.id);
+  }
+  // Edits whose capture is gone (0.5.0 could leave some): remove them.
+  if (edits.size) await run('readwrite', (s) => void [...edits.keys()].forEach((id) => s.delete(id)), EDITS);
   return all.reverse();
 }

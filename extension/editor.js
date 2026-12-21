@@ -7,7 +7,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const TOOLS = ['crop', 'blur', 'highlight', 'box', 'arrow', 'text'];
 const KEYS = { c: 'crop', b: 'blur', h: 'highlight', r: 'box', a: 'arrow', t: 'text' };
 
-export function createEditor({ sheet, capture, parts, onChange }) {
+export function createEditor({ sheet, capture, onChange }) {
   const W = capture.width;
   const H = capture.height;
   const scale = capture.scale;
@@ -52,7 +52,7 @@ export function createEditor({ sheet, capture, parts, onChange }) {
     blurKey = key;
     blurLayer.replaceChildren();
     for (const s of blurs) {
-      const p = blurPreview(parts, s, scale);
+      const p = blurPreview(s, scale);
       // Show the squares only inside the blur's own rectangle.
       const box = el('div', { class: 'blur', style: pct(s.x, s.y, s.w, s.h) });
       p.canvas.style.cssText = `position:absolute;${pctIn(p.x - s.x, p.y - s.y, p.w, p.h, s.w, s.h)}`;
@@ -172,12 +172,21 @@ export function createEditor({ sheet, capture, parts, onChange }) {
     };
   }
 
+  let lastPress = { i: -1, at: 0 };
   svg.addEventListener('pointerdown', (e) => {
     if (!editing || e.button !== 0) return;
     if (input) return commitText();
     const hit = e.target.closest('[data-i]');
     if (hit && tool !== 'crop') {
       selected = Number(hit.dataset.i);
+      // A second press on a note opens it. (Selecting redraws the layer, so
+      // the browser never sees a double click on one element.)
+      const again = lastPress.i === selected && e.timeStamp - lastPress.at < 450;
+      lastPress = { i: selected, at: e.timeStamp };
+      if (again && edits.shapes[selected]?.type === 'text') {
+        e.preventDefault();
+        return openText(edits.shapes[selected], selected);
+      }
       render();
       syncButtons();
       return;
@@ -228,13 +237,6 @@ export function createEditor({ sheet, capture, parts, onChange }) {
   svg.addEventListener('pointercancel', () => {
     draft = null;
     render();
-  });
-
-  svg.addEventListener('dblclick', (e) => {
-    if (!editing) return;
-    const hit = e.target.closest('[data-i]');
-    const s = hit && edits.shapes[Number(hit.dataset.i)];
-    if (s?.type === 'text') openText(s, Number(hit.dataset.i));
   });
 
   // ---- text ----
@@ -389,6 +391,17 @@ export function createEditor({ sheet, capture, parts, onChange }) {
     },
     get editing() {
       return editing;
+    },
+    // Takes over edits made to the same capture in another tab.
+    load(next) {
+      if (Number(input?.dataset.replacing) >= 0) closeText();
+      edits = normalize(next);
+      undo = [];
+      redo = [];
+      selected = -1;
+      draft = null;
+      render();
+      syncButtons();
     },
   };
 }

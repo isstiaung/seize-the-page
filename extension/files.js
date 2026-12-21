@@ -1,6 +1,7 @@
-import { listCaptures, deleteCapture } from './db.js';
+import { listCaptures, getCapture, deleteCapture, editsChannel } from './db.js';
 import { getSettings } from './settings.js';
-import { exportImages } from './export.js';
+import { exportImages, makeEditedThumbnail } from './export.js';
+import { hasEdits, outputRect } from './edits.js';
 import { saveFiles } from './save.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,7 +32,7 @@ function card(c) {
   const img = new Image();
   img.alt = '';
   img.loading = 'lazy';
-  img.src = URL.createObjectURL(c.thumb || c.parts[0]);
+  setThumb(img, c);
   link.append(img);
 
   const body = document.createElement('div');
@@ -52,7 +53,8 @@ function card(c) {
   title.textContent = c.title || hostOf(c.url);
   const meta = document.createElement('p');
   meta.className = 'card-meta';
-  const size = `${Math.round(c.width / c.scale)} × ${Math.round(c.height / c.scale)}`;
+  const shown = outputRect(c);
+  const size = `${Math.round(shown.w / c.scale)} × ${Math.round(shown.h / c.scale)}`;
   const parts = c.parts.length > 1 ? ` · ${c.parts.length} images` : '';
   const where = c.title ? `${hostOf(c.url)} · ` : '';
   meta.textContent = `${where}${new Date(c.createdAt).toLocaleString()} · ${size}${parts}`;
@@ -62,6 +64,52 @@ function card(c) {
   el.append(link, body);
   return el;
 }
+
+// Edited captures get their thumbnail drawn with the edits, one at a time and
+// only once the card is in view. Until then the card stays blank.
+let thumbQueue = Promise.resolve();
+const thumbs = new IntersectionObserver((entries) => {
+  for (const { isIntersecting, target } of entries) {
+    if (!isIntersecting) continue;
+    thumbs.unobserve(target);
+    const c = target.capture;
+    thumbQueue = thumbQueue.then(async () => {
+      if (!target.isConnected || target.capture !== c) return;
+      const blob = await makeEditedThumbnail(c);
+      if (target.capture === c) target.src = URL.createObjectURL(blob);
+    }).catch((err) => console.error(err));
+  }
+}, { rootMargin: '300px' });
+
+function setThumb(img, c) {
+  img.capture = c;
+  thumbs.unobserve(img);
+  if (hasEdits(c.edits)) {
+    img.removeAttribute('src');
+    img.loading = 'eager';
+    thumbs.observe(img);
+  } else {
+    img.src = URL.createObjectURL(c.thumb || c.parts[0]);
+  }
+}
+
+// Edited or deleted in another tab.
+editsChannel.onmessage = ({ data }) => {
+  const i = captures.findIndex((c) => c.id === data.id);
+  if (i < 0) return;
+  const el = document.querySelector(`.card[data-id="${CSS.escape(data.id)}"]`);
+  if (data.deleted) {
+    captures.splice(i, 1);
+    selected.delete(data.id);
+    el?.remove();
+    $('empty').hidden = captures.length > 0;
+    summarize();
+  } else {
+    captures[i] = { ...captures[i], edits: data.edits };
+    el?.replaceWith(card(captures[i]));
+  }
+  syncSelection();
+};
 
 function syncSelection() {
   const n = selected.size;
@@ -98,7 +146,11 @@ $('download-selected').addEventListener('click', async (e) => {
   try {
     const settings = await getSettings();
     const files = [];
-    for (const c of captures.filter((c) => selected.has(c.id))) files.push(...(await exportImages(c, settings)));
+    for (const { id } of captures.filter((c) => selected.has(c.id))) {
+      // Read it again: it may have been edited since this page opened.
+      const c = await getCapture(id);
+      if (c) files.push(...(await exportImages(c, settings)));
+    }
     await saveFiles(files, settings, { saveAs: false });
   } catch (err) {
     toast(`Couldn't download: ${err.message}`);

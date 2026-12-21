@@ -1,7 +1,9 @@
 // End-to-end test: loads a copy of the extension into Chromium, captures test
 // pages, and checks the stitched images pixel by pixel.
 //   npm install && npx playwright install chromium && npm test
-// Set CHROME_PATH to use a different Chromium build.
+// Set CHROME_PATH to use a different Chromium build. PART=basic,stitch,modes,
+// element,edits runs only those parts; each has its own browser and profile,
+// so parts can run side by side.
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import fs from 'node:fs';
@@ -87,6 +89,27 @@ const extraPages = {
     ${Array.from({ length: 30 }, (_, i) => band(i)).join('')}
     <div class=cookie-banner>We use cookies <button>Accept</button></div><div id=onetrust-banner-sdk></div>
     <div id=chatbox aria-label="Open chat"></div>`,
+  // Real content that only mentions cookies: an app root with a consent class,
+  // a bakery's sticky header and a docs sidebar.
+  '/not-overlays': `<!doctype html><style>body{margin:0}#root{position:fixed;inset:0;overflow:auto;background:#fff}
+    header{position:sticky;top:0;height:60px;background:#0ff;z-index:3}#side{position:sticky;top:60px;float:left;width:200px;height:200px;background:#f0f}</style>
+    <div id=root class="app cookie-consent-accepted"><header class=shop><a href="#">Bread</a> <a href="#">Cookies</a></header>
+    <div id=side><a href="#">Sessions</a><br><a href="#">Cookies</a></div>${Array.from({ length: 30 }, (_, i) => band(i)).join('')}</div>`,
+  // No viewport tag, and something wider than a phone.
+  '/no-viewport': `<!doctype html><style>body{margin:0;background:#f00}div{height:1500px}#w{width:900px;height:100px;background:#00f}@media (max-width:500px){body{background:#0a0}}</style><div></div><div id=w></div><div></div>`,
+  // A scroller 700px tall that sits lower down the page.
+  '/part-scroller': `<!doctype html><style>body{margin:0;background:#f0f}#s{margin:600px 0 900px 50px;width:700px;height:500px;overflow:auto}</style>
+    <div id=s><div id=t>${Array.from({ length: 20 }, (_, i) => band(i)).join('')}</div></div>`,
+  // The same, but taller than the window.
+  '/tall-scroller': `<!doctype html><style>body{margin:0;background:#f0f}#s{margin:100px 0 900px 50px;width:700px;height:1500px;overflow:auto}</style>
+    <div id=s><div id=t>${Array.from({ length: 30 }, (_, i) => band(i)).join('')}</div></div>`,
+  // An article that loads 1200px more when its end comes into view.
+  '/grow': `<!doctype html><style>body{margin:0}#t{width:600px}</style><div id=t>${Array.from({ length: 20 }, (_, i) => band(i)).join('')}<p id=e style="margin:0;height:1px"></p></div>${Array.from({ length: 30 }, () => band(90)).join('')}
+    <script>new IntersectionObserver((x,o)=>{if(x[0].isIntersecting){o.disconnect();for(let n=20;n<32;n++){const d=document.createElement('div');d.style.cssText='height:100px;background:rgb('+[(n*53)%200+30,(n*97)%200+30,(n*151)%200+30]+')';t.insertBefore(d,e)}}}).observe(e)</script>`,
+  // An element far to the right of a page that scrolls sideways.
+  '/sideways': `<!doctype html><style>body{margin:0;width:4000px;height:3000px}#t{position:absolute;left:2500px;top:400px;width:400px;height:300px;background:#00f}</style><div id=t></div>`,
+  // A frame that takes clicks.
+  '/frame': `<!doctype html><style>body{margin:0;height:2000px}iframe{border:0;margin:100px;width:500px;height:300px}</style><iframe srcdoc="<body style='margin:0;background:#00f' onclick='parent.clicked=1'>"></iframe>`,
   // Green at phone width, red on a desktop.
   '/responsive': `<!doctype html><meta name=viewport content="width=device-width"><style>body{margin:0;background:#f00}div{height:3000px}@media (max-width:500px){body{background:#0a0}}</style><div></div>`,
   // A menu that opens a moment after the capture is asked for.
@@ -115,6 +138,7 @@ await ctx.route('http://seize.test/**', (route) => {
 let [sw] = ctx.serviceWorkers();
 if (!sw) sw = await ctx.waitForEvent('serviceworker');
 
+const part = (name) => !process.env.PART || process.env.PART.split(',').includes(name);
 let failures = 0;
 const check = (ok, msg) => { console.log((ok ? 'PASS ' : 'FAIL ') + msg); if (!ok) failures++; };
 const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 6);
@@ -148,7 +172,7 @@ async function run(urlPath, opts, during) {
   return { res, px, page, scrollY, ms: Date.now() - t0 };
 }
 
-{ // window-scrolling page
+if (part('basic')) { // window-scrolling page
   const { res, px, page, scrollY } = await run('/');
   const s = res.scale;
   check(s === 2, 'scale is devicePixelRatio');
@@ -176,7 +200,7 @@ async function run(urlPath, opts, during) {
   check(headerBack === '1', 'fixed header restored after capture');
 }
 
-{ // inner-scroller page
+if (part('basic')) { // inner-scroller page
   const { res, px } = await run('/inner');
   const s = res.scale;
   check(res.height === 4500 * s, `inner scroller full height (got ${res.height / s} css px)`);
@@ -188,7 +212,7 @@ async function run(urlPath, opts, during) {
   check(ok, 'all 30 inner bands at the correct positions');
 }
 
-{ // very tall page splits into several images
+if (part('basic')) { // very tall page splits into several images
   const { res, px } = await run('/long');
   const s = res.scale;
   check(res.parts.length > 1, `split into ${res.parts.length} parts`);
@@ -201,7 +225,7 @@ async function run(urlPath, opts, during) {
   check(ok, 'all 150 bands correct, including across part boundaries');
 }
 
-{ // result page renders
+if (part('basic')) { // result page renders
   const page = await ctx.newPage();
   const extId = new URL(sw.url()).host;
   const id = (await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ url: 'http://seize.test/' }); return null; }), null);
@@ -209,7 +233,7 @@ async function run(urlPath, opts, during) {
   check((await page.textContent('#notice')) === 'Test error', 'error page shows message');
 }
 
-{ // result page with a real capture + downloads in each format and paper size
+if (part('basic')) { // result page with a real capture + downloads in each format and paper size
   for (const pg of ctx.pages()) await pg.close();
   const p = await ctx.newPage();
   await p.goto('http://seize.test/');
@@ -281,7 +305,7 @@ async function run(urlPath, opts, during) {
   await opt.screenshot({ path: `${OUT}/options.png`, fullPage: true });
 }
 
-{ // infinite scroll: whole original page plus at most N more screens
+if (part('stitch')) { // infinite scroll: whole original page plus at most N more screens
   for (const pg of ctx.pages()) await pg.close();
   await sw.evaluate(() => chrome.storage.sync.set({ maxScreens: 3 }));
   const { res, page } = await run('/feed');
@@ -296,7 +320,7 @@ async function run(urlPath, opts, during) {
   check(def === 10, `default limit is 10 more screens (${def})`);
 }
 
-{ // pressing the button again stops the capture and keeps what was captured
+if (part('stitch')) { // pressing the button again stops the capture and keeps what was captured
   for (const pg of ctx.pages()) await pg.close();
   const page = await ctx.newPage();
   await page.goto('http://seize.test/long');
@@ -311,7 +335,7 @@ async function run(urlPath, opts, during) {
   check(!restored, 'page styles restored after stopping');
 }
 
-{ // pages that once broke the stitching
+if (part('stitch')) { // pages that once broke the stitching
   for (const pg of ctx.pages()) await pg.close();
   const bandsAt = (px, s, list) => list.every(([i, y]) => near(px(600, Math.round(y * s)), bandColor(i)));
   {
@@ -335,7 +359,7 @@ async function run(urlPath, opts, during) {
   }
 }
 
-{ // capture modes: an element, cleaned-up overlays, a countdown, phone width
+if (part('modes')) { // capture modes: an element, cleaned-up overlays, a countdown, phone width
   for (const pg of ctx.pages()) await pg.close();
   {
     const { res, px } = await run('/element', { element: true }, async (page) => {
@@ -382,6 +406,10 @@ async function run(urlPath, opts, during) {
     check(await page.evaluate(() => innerWidth) > 500, 'phone width: the tab is back to desktop width afterwards');
   }
   {
+    const { res, px } = await run('/no-viewport', { phone: true });
+    check(res.scale === 3 && res.width === 393 * 3 && near(px(100, 100), [0, 170, 0]), `phone width works without a viewport tag (${res.width / res.scale} at ${res.scale}x)`);
+  }
+  {
     // Chrome's debugging bar is still closing now, so the window changes
     // height during this capture. Every band must still be in place.
     const { res, px } = await run('/long');
@@ -391,7 +419,194 @@ async function run(urlPath, opts, during) {
   }
 }
 
-{ // smart PDF page breaks land in the gaps between lines
+if (part('element')) { // regressions from the v0.5.0 review
+  for (const pg of ctx.pages()) await pg.close();
+  {
+    const { res, px } = await run('/not-overlays');
+    const s = res.scale;
+    check(near(px(900, 30 * s), [0, 255, 255]), 'a header that mentions cookies stays');
+    check(near(px(150 * s, 200 * s), [255, 0, 255]), 'a sidebar that mentions cookies stays');
+    check(res.height / s === 3060 && near(px(600 * s, 2000 * s), bandColor(19)), `an app root with a consent class is not hidden (${res.height / s} css px)`);
+  }
+  // Picks #t (from a point inside it) after scrolling the window.
+  const pickT = (scroll, sel = '#t') => async (page) => {
+    await page.waitForTimeout(500);
+    await page.evaluate(([x, y]) => window.scrollTo(x, y), scroll);
+    await page.waitForTimeout(150);
+    const p = await page.evaluate((q) => {
+      const r = document.querySelector(q).getBoundingClientRect();
+      return [Math.max(r.left, 0) + 40, Math.max(r.top, 0) + 40];
+    }, sel);
+    await page.mouse.move(...p);
+    if (await page.evaluate((q) => document.querySelector(q).children.length > 0, sel)) await page.keyboard.press('ArrowUp');
+    await page.mouse.click(...p);
+  };
+  const elementOk = (res, px, n) => {
+    // No crop: the element is the whole image.
+    const s = res.scale, c = res.edits?.crop || { x: 0, y: 0, w: res.width, h: res.height };
+    const bad = c ? Array.from({ length: n }, (_, i) => i).filter((i) => !near(px(Math.round(c.x + 300 * s), Math.round(c.y + (i * 100 + 50) * s)), bandColor(i))) : ['no crop'];
+    return [!!c && Math.abs(c.h / s - n * 100) <= 2 && !bad.length, `${c && c.h / s} css px, ${bad.length} bands off`];
+  };
+  for (const [page, scroll, n, what] of [
+    ['/part-scroller', [0, 800], 20, 'element in a scroller partly above the window'],
+    ['/part-scroller', [0, 100], 20, 'element in a scroller partly below the window'],
+    ['/tall-scroller', [0, 50], 30, 'element in a scroller taller than the window'],
+    ['/grow', [0, 0], 32, 'element that grows while it is captured'],
+  ]) {
+    const { res, px, page: pg } = await run(page, { element: true }, pickT(scroll));
+    const [ok, detail] = elementOk(res, px, n);
+    check(ok, `${what} is complete (${detail})`);
+    const after = await pg.evaluate(() => [scrollY, document.querySelector('#s')?.getAttribute('style') || '']);
+    check(after[0] === scroll[1] && !after[1], `  and the page is put back (${JSON.stringify(after)})`);
+    await pg.close();
+  }
+  {
+    const { res, px } = await run('/sideways', { element: true }, pickT([2300, 200]));
+    const s = res.scale, c = res.edits?.crop;
+    check(c && c.w === 400 * s && c.h === 300 * s && near(px(c.x + 20, c.y + 20), [0, 0, 255]) && near(px(c.x + c.w - 20, c.y + c.h - 20), [0, 0, 255]), `element on a sideways-scrolled page (${c && `${c.w / s}x${c.h / s}`} css px)`);
+  }
+  {
+    const { res, page } = await run('/frame', { element: true }, pickT([0, 0], 'iframe'));
+    const s = res.scale, c = res.edits?.crop;
+    check(c && c.w === 500 * s && c.h === 300 * s && !(await page.evaluate(() => window.clicked)), `a frame can be picked, and doesn't get the click (${c && `${c.w / s}x${c.h / s}`} css px)`);
+  }
+  for (const pg of ctx.pages()) await pg.close();
+}
+
+if (part('edits')) { // edits: nothing hidden gets out, and nothing is lost
+  const { res } = await run('/');
+  const extId = new URL(sw.url()).host;
+  const base = `chrome-extension://${extId}/`;
+  const link = { x: 10, y: 2500, w: 100, h: 20 };
+  const s = res.scale;
+  const tab = await ctx.newPage();
+  await tab.goto(`${base}options.html`);
+  const out = await tab.evaluate(async ({ id, link, s }) => {
+    const { getCapture } = await import('./db.js');
+    const { exportImages, exportPdf } = await import('./export.js');
+    const cap = await getCapture(id);
+    const blur = (x, y, w, h) => ({ crop: null, shapes: [{ type: 'blur', x, y, w, h }] });
+    const pdf = async (edits) => (await (await exportPdf({ ...cap, edits }, { filename: 'x', paper: 'full', pdfLinks: true })).blob.text()).includes('example.com/linked');
+    // The same blur over two different pictures, side by side with their own colours.
+    const picture = async (color) => {
+      const c = new OffscreenCanvas(400, 300);
+      const x = c.getContext('2d');
+      x.fillStyle = color; x.fillRect(0, 0, 400, 300);
+      x.fillStyle = '#777'; x.fillText('4929 1836', 100, 100);
+      const [f] = await exportImages({ ...cap, width: 400, height: 300, partHeights: [300], parts: [await c.convertToBlob()], edits: blur(50, 50, 200, 100) }, { filename: 'x', format: 'png' });
+      const b = await createImageBitmap(f.blob);
+      const o = new OffscreenCanvas(400, 300).getContext('2d');
+      o.drawImage(b, 0, 0);
+      return [String(o.getImageData(50, 50, 200, 100).data), String(o.getImageData(300, 10, 1, 1).data)];
+    };
+    const [a, b] = [await picture('#000'), await picture('#fff')];
+    return {
+      same: a[0] === b[0], differ: a[1] !== b[1],
+      linkKept: await pdf(blur(0, 0, 50, 50)),
+      linkBlurred: await pdf(blur(link.x * s, link.y * s, link.w * s, link.h * s)),
+    };
+  }, { id: res.id, link, s });
+  check(out.same && out.differ, 'a blur looks the same whatever is under it');
+  check(out.linkKept && !out.linkBlurred, 'the PDF drops a link that is blurred, and keeps others');
+
+  const open = async (q = '&edit=1') => {
+    const p = await ctx.newPage();
+    await p.setViewportSize({ width: 1200, height: 900 });
+    await p.goto(`${base}capture.html?id=${res.id}${q}`);
+    await p.waitForSelector('.sheet svg');
+    return p;
+  };
+  const stored = () => tab.evaluate(async (id) => (await (await import('./db.js')).getCapture(id))?.edits?.shapes.map((x) => x.type) || [], res.id);
+  const draw = async (p, tool, dy) => {
+    await p.bringToFront();
+    await p.click(`[data-tool=${tool}]`);
+    const b = await p.locator('.sheet').boundingBox();
+    await p.mouse.move(b.x + 100, b.y + dy);
+    await p.mouse.down();
+    await p.mouse.move(b.x + 400, b.y + dy + 80, { steps: 4 });
+    await p.mouse.up();
+  };
+  const lib = await ctx.newPage();
+  await lib.goto(`${base}files.html`);
+  await lib.waitForSelector('.card');
+  const one = await open();
+  const two = await open();
+  await draw(one, 'blur', 60);
+  await one.close({ runBeforeUnload: false });
+  await tab.waitForTimeout(200);
+  check(String(await stored()) === 'blur', `an edit survives closing the tab at once (${await stored()})`);
+  await draw(two, 'box', 200);
+  await tab.waitForTimeout(200);
+  check(String(await stored()) === 'blur,box', `a second tab adds to edits made in the first (${await stored()})`);
+
+  // The library, open since before the edits, downloads the edited image.
+  await lib.bringToFront();
+  await lib.check(`.card[data-id="${res.id}"] input`);
+  const [dl] = await Promise.all([lib.waitForEvent('download'), lib.click('#download-selected')]);
+  const got = PNG.sync.read(fs.readFileSync(await dl.path()));
+  const b = await two.locator('.sheet').boundingBox();
+  const k = res.width / b.width;
+  const o = (Math.round(100 * k) * got.width + Math.round(250 * k)) * 4;
+  const c = [...got.data.subarray(o, o + 3)];
+  check(Math.max(...c) - Math.min(...c) <= 8 && c[0] >= 150, `an open library downloads the blurred image (${c})`);
+  await lib.waitForFunction((id) => document.querySelector(`.card[data-id="${id}"] img`)?.naturalWidth > 0, res.id);
+  const t = await lib.evaluate(([id, fx, fy]) => {
+    const i = document.querySelector(`.card[data-id="${id}"] img`);
+    const x = new OffscreenCanvas(i.naturalWidth, i.naturalHeight).getContext('2d');
+    x.drawImage(i, 0, 0);
+    return [...x.getImageData(fx * i.naturalWidth, fy * i.naturalWidth, 1, 1).data].slice(0, 3);
+  }, [res.id, 250 / b.width, 100 / b.width]);
+  check(Math.max(...t) - Math.min(...t) <= 20 && t[0] >= 140, `the library thumbnail is blurred too (${t})`);
+
+  // Drag out: a blur drawn while the file is being made must be in the file.
+  await two.bringToFront();
+  await two.hover('#drag');
+  await draw(two, 'blur', 400);
+  await two.hover('#drag');
+  const dragged = await two.evaluate(async ([fx, fy]) => {
+    for (let i = 0; i < 200; i++) {
+      const data = new DataTransfer();
+      document.getElementById('drag').dispatchEvent(new DragEvent('dragstart', { dataTransfer: data, cancelable: true }));
+      const url = data.getData('text/uri-list');
+      if (url) {
+        const bmp = await createImageBitmap(await (await fetch(url)).blob());
+        const x = new OffscreenCanvas(1, 1).getContext('2d');
+        x.drawImage(bmp, -Math.round(fx * bmp.width), -Math.round(fy * bmp.width));
+        return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }, [250 / b.width, 440 / b.width]);
+  check(dragged && Math.max(...dragged) - Math.min(...dragged) <= 8 && dragged[0] >= 150, `drag out never uses a file from before the blur (${dragged})`);
+
+  // Chrome's own image menu is off once there are edits.
+  await two.click('#edit');
+  const blocked = await two.evaluate(() => !document.querySelector('.sheet img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  check(blocked, 'right-click on an edited image does not offer the original');
+
+  // Double-click opens a note again.
+  await two.click('#edit');
+  await two.click('[data-tool=text]');
+  await two.mouse.click(b.x + 600, b.y + 300);
+  await two.keyboard.type('private note');
+  await two.keyboard.press('Enter');
+  await two.click('[data-tool=text]');
+  await two.waitForTimeout(600);
+  await two.mouse.dblclick(b.x + 620, b.y + 308);
+  check(await two.locator('.text-input').count() === 1 && await two.inputValue('.text-input') === 'private note', 'double-click reopens a note');
+  await two.keyboard.press('End');
+  await two.keyboard.type('!');
+  await two.keyboard.press('Enter');
+  await two.click('button[data-action=delete]').catch(() => {});
+  await tab.waitForTimeout(500);
+  const left = await tab.evaluate(() => new Promise((r) => {
+    const q = indexedDB.open('tallshot');
+    q.onsuccess = () => { const g = q.result.transaction('edits').objectStore('edits').getAllKeys(); g.onsuccess = () => { q.result.close(); r(g.result); }; };
+  }));
+  check(!left.includes(res.id), 'deleting a screenshot right after an edit deletes the edit too');
+}
+
+if (part('edits')) { // smart PDF page breaks land in the gaps between lines
   for (const pg of ctx.pages()) await pg.close();
   const { res } = await run('/lines');
   const extId = new URL(sw.url()).host;
@@ -420,7 +635,7 @@ async function run(urlPath, opts, during) {
   await pg.close();
 }
 
-{ // the editor: crop, blur, box, arrow and text, drawn with the mouse
+if (part('edits')) { // the editor: crop, blur, box, arrow and text, drawn with the mouse
   for (const pg of ctx.pages()) await pg.close();
   const { res } = await run('/');
   const extId = new URL(sw.url()).host;
@@ -450,7 +665,6 @@ async function run(urlPath, opts, during) {
   await ed.keyboard.press('Enter');
   check(await ed.locator('svg g[data-i]').count() === 4, 'editor holds four marks');
   check((await ed.textContent('#size')).includes('(cropped)'), 'size line says cropped');
-  await ed.waitForTimeout(600); // edits save after 300 ms
 
   // Reload: the edits are still there.
   await ed.reload();
@@ -473,11 +687,11 @@ async function run(urlPath, opts, during) {
   const P = (x, y) => { const o = ((y - crop.y) * img.width + (x - crop.x)) * 4; return [img.data[o], img.data[o + 1], img.data[o + 2]]; };
   check(Math.abs(img.width - 1900) <= 6 && Math.abs(img.height - 1200) <= 6 && img.width === crop.w && img.height === crop.h,
     `export is cropped (${img.width}x${img.height}, asked ~1900x1200)`);
-  // Blur: the band edge at y=400 (device px) falls inside a blur square, so
-  // that square is a mix of the two band colours, flat all over.
-  const mix = P(500, 405);
-  check(!near(mix, bandColor(0)) && !near(mix, bandColor(1)) && near(P(490, 395), mix) && near(P(510, 415), mix),
-    `blur turns the area into flat squares (${mix})`);
+  // Blur: squares are 28 device px, so (476..503, 392..419) is one of them.
+  // Grey and flat, though a band edge runs under it at y=400.
+  const mix = P(490, 405);
+  check(Math.max(...mix) - Math.min(...mix) <= 8 && near(P(478, 394), mix) && near(P(501, 417), mix),
+    `blur covers the area with flat grey squares (${mix})`);
   check(near(P(150, 450), bandColor(1)) || near(P(150, 450), [255, 0, 0]), 'outside the blur is untouched');
   const red = [229, 56, 59];
   check(near(P(1200, 200), red), `box edge drawn (${P(1200, 200)})`);
