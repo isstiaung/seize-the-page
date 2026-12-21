@@ -34,7 +34,7 @@ The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it s
 ## Use
 
 - Click the toolbar button, or press **Alt+Shift+P** (change it at `chrome://extensions/shortcuts`).
-  If another extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Choose one for it on that same page.
+  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Choose one for it on that same page.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
 - To stop early, click the Seize the Page button again. It keeps what it has captured so far.
 - More ways to capture, from the toolbar button's right-click menu, the right-click menu on any page, or keyboard shortcuts you set at `chrome://extensions/shortcuts`:
