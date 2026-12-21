@@ -1,0 +1,40 @@
+name: Bug report
+description: Something went wrong with a capture, an edit or a download
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This is public. Leave out private pages, and blur or crop anything personal in screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: page
+    attributes:
+      label: Page address
+      description: If the page is public. Otherwise, say what kind of page it is.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: What were you doing?
+      options:
+        - Capturing a full page
+        - Capturing an element
+        - Capturing after a countdown
+        - Capturing at phone width
+        - Editing
+        - Downloading, copying or dragging out
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Seize the Page's version (on its card at chrome://extensions), your browser and your operating system
+      placeholder: 0.5.1, Chrome 143, macOS 27
+    validations:
+      required: true
