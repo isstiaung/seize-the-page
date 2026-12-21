@@ -1,6 +1,6 @@
 # Seize the Page
 
-*Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, no upsell, and nothing leaves your browser.
+*Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, and nothing leaves your browser.
 
 ![A full-page capture open in the editor, with an arrow and note, a box, a highlight and a blurred email address](docs/editor.png)
 
@@ -34,7 +34,7 @@ The manifest pins the extension ID (`aninfhmbfacimbifikkfkbolabpjnmcf`), so it s
 ## Use
 
 - Click the toolbar button, or press **Alt+Shift+P** (change it at `chrome://extensions/shortcuts`).
-  If another screenshot extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Set one for Seize the Page at `chrome://extensions/shortcuts`.
+  If another extension already uses Alt+Shift+P, Chrome quietly leaves Seize the Page without a shortcut. Choose one for it on that same page.
 - Stay on the tab while the badge counts up. A new tab then opens with the screenshot.
 - To stop early, click the Seize the Page button again. It keeps what it has captured so far.
 - More ways to capture, from the toolbar button's right-click menu, the right-click menu on any page, or keyboard shortcuts you set at `chrome://extensions/shortcuts`:
@@ -101,6 +101,7 @@ Right-click the toolbar button and choose **Options**:
 - Infinite-scroll pages stop 10 screens past their original bottom (change it in Options), or when you click the button again. Ordinary long pages are captured in full, up to 1,000 screens.
 - Resizing the window's width mid-capture stops the capture. Changes in height (an infobar, the downloads bar) are fine.
 - Phone width lays the page out at phone size, but a site that serves a different page to phones (by checking the browser's name) still sends its desktop version.
+- Pages wider than the window are captured at the window's width, and content that scrolls inside an iframe shows only its visible part.
 - Pinch-zoomed pages must be zoomed back out first. Ordinary browser zoom (⌘/Ctrl + and −) is fine.
 
 ## Develop
