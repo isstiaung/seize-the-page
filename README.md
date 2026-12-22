@@ -136,7 +136,7 @@ The `"key"` in the manifest is a public key: it only fixes the extension's ID. T
 
 ## Contributing
 
-Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security or privacy problems [privately](SECURITY.md).
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
