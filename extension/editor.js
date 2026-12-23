@@ -101,9 +101,9 @@ export function createEditor({ sheet, capture, onChange }) {
   function cropNodes(c) {
     const path = node('path', {
       d: `M0 0H${W}V${H}H0Z M${c.x} ${c.y}V${c.y + c.h}H${c.x + c.w}V${c.y}Z`,
-      'fill-rule': 'evenodd', fill: 'rgb(10 12 16 / 0.62)', class: 'no-hit',
+      'fill-rule': 'evenodd', fill: 'rgb(10 12 16 / 0.62)', class: 'no-hit crop-mark',
     });
-    const edge = rect(c, { fill: 'none', stroke: '#fff', 'stroke-width': 1.5, 'stroke-dasharray': '6 4', 'vector-effect': 'non-scaling-stroke', class: 'no-hit' });
+    const edge = rect(c, { fill: 'none', stroke: '#fff', 'stroke-width': 1.5, 'stroke-dasharray': '6 4', 'vector-effect': 'non-scaling-stroke', class: 'no-hit crop-mark' });
     return [path, edge];
   }
 
@@ -177,7 +177,11 @@ export function createEditor({ sheet, capture, onChange }) {
     if (!editing || e.button !== 0) return;
     if (input) return commitText();
     const hit = e.target.closest('[data-i]');
-    if (hit && tool !== 'crop') {
+    // A highlight or blur covers an area you may still want to mark up: with a
+    // tool on, a drag over one draws and Text puts a note on it. A plain
+    // click still selects it (see finish).
+    const over = hit && tool && ['blur', 'highlight'].includes(edits.shapes[Number(hit.dataset.i)]?.type) ? Number(hit.dataset.i) : -1;
+    if (hit && tool !== 'crop' && over < 0) {
       selected = Number(hit.dataset.i);
       // A second press on a note opens it. (Selecting redraws the layer, so
       // the browser never sees a double click on one element.)
@@ -201,6 +205,7 @@ export function createEditor({ sheet, capture, onChange }) {
     e.preventDefault();
     svg.setPointerCapture(e.pointerId);
     draft = tool === 'arrow' ? { type: 'arrow', x1: p.x, y1: p.y, x2: p.x, y2: p.y, color } : { type: tool, ox: p.x, oy: p.y, x: p.x, y: p.y, w: 0, h: 0, color };
+    draft.over = tool === 'crop' ? -1 : over;
     render();
   });
 
@@ -224,11 +229,13 @@ export function createEditor({ sheet, capture, onChange }) {
     const d = draft;
     draft = null;
     const min = 6 * scale;
-    if (d.type === 'arrow') {
-      if (Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < min) return render();
-      return addShape(round({ type: 'arrow', x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, color: d.color }));
+    if (d.type === 'arrow' ? Math.hypot(d.x2 - d.x1, d.y2 - d.y1) < min : d.w < min || d.h < min) {
+      // Too small to be a mark: a click. On a highlight or blur, it selects it.
+      if (d.over >= 0 && edits.shapes[d.over]) selected = d.over;
+      render();
+      return syncButtons();
     }
-    if (d.w < min || d.h < min) return render();
+    if (d.type === 'arrow') return addShape(round({ type: 'arrow', x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, color: d.color }));
     const r = round({ x: d.x, y: d.y, w: d.w, h: d.h });
     if (d.type === 'crop') return commit({ ...edits, crop: r });
     addShape(d.type === 'box' ? { type: 'box', ...r, color: d.color } : { type: d.type, ...r });

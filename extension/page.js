@@ -15,6 +15,8 @@
 export function pagePick() {
   window.__seizePickCancel?.();
   return new Promise((resolve) => {
+    // What the mouse is resting on, read before the picker covers the page.
+    const resting = [...document.querySelectorAll(':hover')].pop();
     const host = document.createElement('div');
     host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;cursor:crosshair';
     const shadow = host.attachShadow({ mode: 'closed' });
@@ -67,7 +69,11 @@ export function pagePick() {
     };
     const onClick = (e) => {
       block(e);
-      if (e.type === 'click' && current) finish(current);
+      if (e.type !== 'click') return;
+      // The mouse may not have moved since the picker opened. (A click made
+      // with the keyboard has no position: detail is 0.)
+      const el = current || (e.detail ? under(e) : null);
+      if (el && el !== document.documentElement) finish(el);
     };
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -89,6 +95,7 @@ export function pagePick() {
     const events = [['pointermove', onMove], ['click', onClick], ['mousedown', onClick], ['mouseup', onClick], ['pointerdown', onClick], ['pointerup', onClick], ['keydown', onKey], ['scroll', onScroll], ['wheel', onWheel]];
     for (const [type, fn] of events) addEventListener(type, fn, { capture: true, passive: false });
     window.focus();
+    if (resting?.isConnected && resting !== document.documentElement) show(resting);
     // The port closes if the extension's worker stops: don't leave the picker up.
     let port;
     try {

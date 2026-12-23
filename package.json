@@ -1,6 +1,6 @@
 {
   "name": "seize-the-page",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "Full-page screenshot extension for Chrome: capture, edit and export, without leaving your browser",
   "license": "MIT",

@@ -74,7 +74,12 @@ async function init() {
     e.preventDefault();
     toast('Use Copy or Download above to include your edits.');
   });
-  $('stage').append(sheet);
+  // The frame is the window onto the sheet: all of it while editing,
+  // otherwise just the part a crop keeps.
+  const frame = document.createElement('div');
+  frame.className = 'frame';
+  frame.append(sheet);
+  $('stage').append(frame);
   sizeSheet();
   editor = createEditor({ sheet, capture, onChange: editsChanged });
   $('capture-actions').hidden = false;
@@ -97,6 +102,7 @@ function editsChanged(edits) {
   const { id } = capture;
   capture.edits = edits;
   showSize();
+  sizeSheet();
   dropDragFile();
   unsaved++;
   const sent = chrome.runtime.sendMessage({ type: 'save-edits', id, edits, from: ME }).then((res) => {
@@ -114,6 +120,7 @@ editsChannel.onmessage = ({ data }) => {
   if (data.deleted) return showDeleted();
   capture.edits = data.edits;
   showSize();
+  sizeSheet();
   dropDragFile();
   editor?.load(data.edits);
 };
@@ -121,7 +128,16 @@ editsChannel.onmessage = ({ data }) => {
 function setEditing(on) {
   // The toolbar sticks just under the header, whatever height it wrapped to.
   $('tools').style.top = `${document.querySelector('.bar').offsetHeight}px`;
+  // The editor shows the whole capture, the result only what a crop keeps:
+  // scroll by the difference, so the kept part stays where it was on screen.
+  const cropTop = () => {
+    const c = capture.edits?.crop;
+    return c ? (c.y / capture.height) * document.querySelector('.sheet').getBoundingClientRect().height : 0;
+  };
+  const leaving = on ? 0 : cropTop();
   editor.setEditing(on);
+  sizeSheet();
+  scrollBy({ top: on ? cropTop() : -leaving, behavior: 'instant' });
   $('edit').setAttribute('aria-pressed', String(on));
 }
 
@@ -277,11 +293,20 @@ function toggleZoom() {
 }
 
 // Fit: as wide as the window allows, up to 1200px and never past actual size.
+// Outside the editor, a cropped screenshot shows only the part that is kept.
 function sizeSheet() {
   const sheet = document.querySelector('.sheet');
-  if (!sheet) return;
-  const cssW = capture.width / capture.scale;
-  sheet.style.width = $('stage').classList.contains('fit') ? `min(100%, 1200px, ${cssW}px)` : `${cssW}px`;
+  if (!sheet || !capture) return;
+  const frame = sheet.parentElement;
+  const c = editor?.editing ? null : capture.edits?.crop;
+  const cssW = (c ? c.w : capture.width) / capture.scale;
+  frame.style.width = $('stage').classList.contains('fit') ? `min(100%, 1200px, ${cssW}px)` : `${cssW}px`;
+  frame.classList.toggle('cropped', !!c);
+  frame.style.aspectRatio = c ? `${c.w} / ${c.h}` : '';
+  // Percentages of the frame's width, margins included.
+  sheet.style.width = c ? `${(capture.width / c.w) * 100}%` : '';
+  sheet.style.marginLeft = c ? `${(-c.x / c.w) * 100}%` : '';
+  sheet.style.marginTop = c ? `${(-c.y / c.w) * 100}%` : '';
 }
 
 function hostOf(url) {

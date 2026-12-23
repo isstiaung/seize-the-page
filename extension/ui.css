@@ -92,13 +92,17 @@ button[aria-pressed="true"] { background: var(--ink); color: var(--panel); borde
 .notice.error { color: var(--danger); font-size: 15px; padding: 18px 20px; margin-top: 48px; }
 
 .stage { padding: 24px; display: flex; flex-direction: column; align-items: center; }
-.sheet {
-  position: relative;
+.frame {
+  flex: none;
   max-width: 100%;
   background: #fff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.08);
 }
-.stage:not(.fit) .sheet { max-width: none; }
+.stage:not(.fit) .frame { max-width: none; }
+.frame.cropped { overflow: hidden; min-height: 0; }
+.sheet { position: relative; width: 100%; }
+/* The crop's shading and outline belong to the editor. */
+.sheet:not(.editing) .crop-mark { display: none; }
 .sheet img { display: block; width: 100%; height: auto; }
 .stage.fit .sheet img { cursor: zoom-in; }
 .stage:not(.fit) { align-items: flex-start; overflow-x: auto; }

@@ -377,6 +377,31 @@ if (part('modes')) { // capture modes: an element, cleaned-up overlays, a countd
     const list = Array.from({ length: 12 }, (_, i) => [20 + i, i * 100 + 50]);
     check(c && list.every(([i, y]) => near(px(c.x + 300 * s, c.y + y * s), bandColor(i))), 'element image is the element, band by band, with no fixed header over it');
   }
+  { // The mouse already rests on the element and doesn't move: a click alone picks it.
+    for (const pg of ctx.pages()) await pg.close(); // the hook finds its tab by address
+    const page = await ctx.newPage();
+    const url = 'http://seize.test/element';
+    await page.goto(url);
+    await page.bringToFront();
+    await page.evaluate(() => window.scrollTo(0, 1500));
+    const r = await page.locator('#t > div').nth(3).boundingBox();
+    await page.mouse.move(r.x + 50, r.y + 50);
+    await page.waitForTimeout(200);
+    await sw.evaluate(([u, o]) => { self.__pending = self.__test(u, o); self.__pending.catch(() => {}); }, [url, { element: true }]);
+    // The picker is a full-window layer on top of the page: it goes when something is picked.
+    const picker = () => [...document.documentElement.children].some((n) => n.style?.zIndex === '2147483647');
+    await page.waitForFunction(picker);
+    await page.waitForTimeout(300);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    const open = await page.evaluate(picker);
+    if (open) await page.keyboard.press('Escape');
+    const res = await sw.evaluate(() => self.__pending.catch(() => null));
+    const c = res?.edits?.crop;
+    check(!!c && c.w === 600 * res.scale && Math.abs(c.h - 100 * res.scale) <= 2, `a click picks the element under a mouse that hasn't moved (${c ? `${c.w / res.scale}x${c.h / res.scale} css px` : 'no capture'})`);
+    await page.close();
+  }
   {
     const { res, px, page } = await run('/overlays');
     const s = res.scale;
@@ -643,7 +668,7 @@ if (part('edits')) { // the editor: crop, blur, box, arrow and text, drawn with 
   await ed.setViewportSize({ width: 1200, height: 900 });
   await ed.goto(`chrome-extension://${extId}/capture.html?id=${res.id}&edit=1`);
   await ed.waitForSelector('.sheet.editing svg');
-  const box = await ed.locator('.sheet').boundingBox();
+  let box = await ed.locator('.sheet').boundingBox();
   const W = res.width, H = res.height;
   // Image pixel -> point on screen.
   const at = (x, y) => [box.x + (x / W) * box.width, box.y + (y / H) * box.height];
@@ -700,6 +725,40 @@ if (part('edits')) { // the editor: crop, blur, box, arrow and text, drawn with 
   for (let y = 800; y < 850; y++) for (let x = 1000; x < 1220; x++) if (near(P(x, y), red)) ink++;
   check(ink > 200, `text drawn (${ink} red pixels)`);
   check(out.pdfBytes > 1000, 'cropped, marked-up PDF exports');
+
+  // Marks can go on top of a highlight; a plain click on it still selects it.
+  // (The editor opened scrolled to the crop this time: measure again.)
+  box = await ed.locator('.sheet').boundingBox();
+  const marks = () => ed.evaluate(async (id) => (await (await import('./db.js')).getCapture(id)).edits.shapes.map((x) => x.type).join(','), res.id);
+  await drag('highlight', [300, 620], [1500, 780]);
+  await drag('box', [500, 650], [900, 750]);
+  await ed.click('[data-tool=text]');
+  await ed.mouse.click(...at(1000, 700));
+  await ed.keyboard.type('On top');
+  await ed.keyboard.press('Enter');
+  await ed.waitForTimeout(200);
+  check((await marks()).endsWith('highlight,box,text'), `a box and a note can be drawn on a highlight (${await marks()})`);
+  await ed.click('[data-tool=box]');
+  await ed.mouse.click(...at(1400, 700));
+  check(await ed.locator('[data-edit=delete]').isEnabled() && (await marks()).split(',').length === 7, 'a plain click on a highlight selects it and draws nothing');
+
+  // Outside the editor, a cropped screenshot shows only the part that is kept.
+  const shown = async () => ed.evaluate(() => {
+    const f = document.querySelector('.frame').getBoundingClientRect(), i = document.querySelector('.sheet img').getBoundingClientRect();
+    return { w: f.width, h: f.height, dx: f.left - i.left, dy: f.top - i.top, k: i.width, marks: [...document.querySelectorAll('.crop-mark')].filter((n) => n.getBoundingClientRect().width > 0).length };
+  });
+  const whole = await shown();
+  await ed.click('.tools [data-action=edit]');
+  await ed.waitForTimeout(200);
+  const kept = await shown();
+  const k = kept.k / W;
+  check(Math.abs(kept.w - crop.w * k) <= 1 && Math.abs(kept.h - crop.h * k) <= 1 && Math.abs(kept.dx - crop.x * k) <= 1 && Math.abs(kept.dy - crop.y * k) <= 1 && kept.marks === 0,
+    `after Done, only the cropped part shows (${Math.round(kept.w / k)}x${Math.round(kept.h / k)} at ${Math.round(kept.dx / k)},${Math.round(kept.dy / k)}, crop ${crop.w}x${crop.h} at ${crop.x},${crop.y})`);
+  check(Math.abs(whole.w - whole.k) <= 1 && whole.dx === 0 && whole.dy === 0 && whole.marks === 2, 'the editor shows the whole capture, with the crop marked');
+  await ed.screenshot({ path: `${OUT}/cropped-result.png` });
+  await ed.keyboard.press('e');
+  await ed.waitForTimeout(200);
+  check(Math.abs((await shown()).w - whole.w) <= 1, 'Edit brings the whole capture back');
   await ed.close();
 }
 
