@@ -123,6 +123,7 @@ npm run install-local  # copy extension/ to ~/Extensions/seize-the-page, then cl
 
 The tag starts `.github/workflows/release.yml`. It:
 
+- fails if the tagged commit isn't on `main`
 - fails if the tag and the files disagree on the version
 - runs the test
 - zips `extension/` into `seize-the-page-1.2.3.zip`
