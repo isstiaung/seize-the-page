@@ -2,6 +2,10 @@
 
 *Carpe diem, for web pages.* A free, private, open-source full-page screenshot extension for Chrome: one click captures the whole web page as a single image. No account, no ads, and nothing leaves your browser.
 
+https://github.com/user-attachments/assets/776d39d2-6da0-4a0e-99d0-35e14fd0db4a
+
+*A 39-second walkthrough, with no sound. A long page in a made-up refunds tool is captured in one click. In the editor an email address is blurred, the menu is cropped off, and an arrow and a note are added. The result is saved as a PDF. Then just one table is captured, and the page as a phone shows it.*
+
 ![A full-page capture open in the editor, with an arrow and note, a box, a highlight and a blurred email address](docs/editor.png)
 
 - **The whole page in one image**, even when headers stick, content loads as you scroll, or the page scrolls inside a panel.
